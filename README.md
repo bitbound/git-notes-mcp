@@ -48,10 +48,14 @@ Push commits pending changes, merges the remote branch when behind, then pushes.
 | `append_note` | write | Append text and create the note if needed. |
 | `move_note` | write | Move or rename a note. |
 | `delete_note` | destructive | Delete a note. |
+| `get_vault_instructions` | read | Read the vault's instructions file, `INSTRUCTIONS.md` at the vault root. |
+| `set_vault_instructions` | write | Create or replace the instructions file, or clear it with empty content. |
 | `git_status` | read | Branch, last commit, dirty files, ahead and behind counts, and changed lines. |
 | `commit_notes` | write | Commit all changes with a message. |
 | `push_notes` | write | Commit pending changes, fetch, merge when behind, then push. |
 | `create_tag` | write | Commit pending changes, then create an annotated tag. |
+
+`INSTRUCTIONS.md` is excluded from `list_notes` and `search_notes` results, and reads through `read_note`.
 
 Write tools are not registered when `GIT_NOTES_READ_ONLY=true`.
 

@@ -40,6 +40,11 @@ public sealed class NoteService(NoteStore store, GitRepository git)
     CancellationToken cancellationToken) =>
     MutateAsync(() => store.Move(from, to, overwrite), cancellationToken);
 
+  public Task<MutationResult<VaultInstructionsContent>> SetInstructionsAsync(
+    string content,
+    CancellationToken cancellationToken) =>
+    MutateAsync(() => store.SetInstructions(content), cancellationToken);
+
   private async Task<MutationResult<T>> MutateAsync<T>(Func<T> action, CancellationToken cancellationToken)
   {
     await _mutationLock.WaitAsync(cancellationToken);

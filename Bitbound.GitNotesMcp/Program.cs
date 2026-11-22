@@ -38,11 +38,13 @@ builder.Services.AddSingleton<NoteSearchService>();
 var mcp = builder.Services.AddMcpServer()
   .WithStdioServerTransport()
   .WithTools<NotesReadTools>()
+  .WithTools<VaultInstructionsReadTools>()
   .WithTools<GitReadTools>();
 
 if (!options.ReadOnly)
 {
   mcp.WithTools<NotesWriteTools>()
+    .WithTools<VaultInstructionsWriteTools>()
     .WithTools<GitWriteTools>();
 }
 

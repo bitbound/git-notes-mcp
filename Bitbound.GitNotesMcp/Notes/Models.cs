@@ -21,6 +21,8 @@ public sealed record NoteDeleteResult(string Path);
 
 public sealed record NoteMoveResult(string From, string To);
 
+public sealed record VaultInstructionsContent(string Path, bool Exists, string Content, string? Hash, long SizeBytes);
+
 public sealed record SearchHit(
   string Path,
   int Line,

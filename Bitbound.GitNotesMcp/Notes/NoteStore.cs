@@ -82,6 +82,23 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
     return new NoteEditResult(Relative(full), occurrences, ComputeHash(updated));
   }
 
+  public VaultInstructionsContent GetInstructions()
+  {
+    var full = resolver.Resolve(VaultInstructions.RelativePath, mustExist: false);
+    if (!File.Exists(full))
+    {
+      return new VaultInstructionsContent(VaultInstructions.RelativePath, false, string.Empty, null, 0);
+    }
+
+    var text = File.ReadAllText(full, Encoding.UTF8);
+    return new VaultInstructionsContent(
+      VaultInstructions.RelativePath,
+      true,
+      text,
+      ComputeHash(text),
+      new FileInfo(full).Length);
+  }
+
   public IReadOnlyList<NoteSummary> List(string? folder, bool recursive, int limit)
   {
     var start = folder is null ? resolver.Root : resolver.ResolveDirectory(folder);
@@ -89,7 +106,7 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
 
     var files = recursive
       ? EnumerateNoteFiles(start)
-      : Directory.EnumerateFiles(start).Where(NotePathResolver.IsMarkdown);
+      : Directory.EnumerateFiles(start).Where(NotePathResolver.IsMarkdown).Where(file => !IsVaultInstructionsFile(file));
 
     return files
       .Select(ToSummary)
@@ -260,6 +277,31 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
     return new SearchResponse(hits, false);
   }
 
+  public VaultInstructionsContent SetInstructions(string content)
+  {
+    var full = resolver.Resolve(VaultInstructions.RelativePath, mustExist: false);
+
+    if (string.IsNullOrWhiteSpace(content))
+    {
+      if (File.Exists(full))
+      {
+        File.Delete(full);
+      }
+
+      return new VaultInstructionsContent(VaultInstructions.RelativePath, false, string.Empty, null, 0);
+    }
+
+    var bytes = Encoding.UTF8.GetByteCount(content);
+    if (bytes > options.MaxFileBytes)
+    {
+      throw new McpException($"The vault instructions exceed {options.MaxFileBytes} bytes.");
+    }
+
+    WriteAtomic(full, content);
+    return new VaultInstructionsContent(VaultInstructions.RelativePath, true, content, ComputeHash(content), bytes);
+  }
+
+
   private static string ComputeHash(string content) =>
     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
 
@@ -377,7 +419,7 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
 
       foreach (var file in files)
       {
-        if (NotePathResolver.IsMarkdown(file))
+        if (NotePathResolver.IsMarkdown(file) && !IsVaultInstructionsFile(file))
         {
           yield return file;
         }
@@ -412,6 +454,10 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
       }
     }
   }
+
+  private bool IsVaultInstructionsFile(string fullPath) =>
+    string.Equals(Path.GetDirectoryName(fullPath), resolver.Root, StringComparison.OrdinalIgnoreCase)
+    && string.Equals(Path.GetFileName(fullPath), VaultInstructions.RelativePath, StringComparison.OrdinalIgnoreCase);
 
   private string Relative(string fullPath) =>
     Path.GetRelativePath(resolver.Root, fullPath).Replace('\\', '/');
