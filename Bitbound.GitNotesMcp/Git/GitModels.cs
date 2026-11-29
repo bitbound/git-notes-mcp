@@ -1,5 +1,20 @@
 namespace Bitbound.GitNotesMcp.Git;
 
+/// <summary>
+/// Where the working copy stands against the remote branch. Only Diverged needs a manual merge.
+/// </summary>
+public enum VaultSyncState
+{
+  /// <summary>No remote is configured, or it has no such branch yet, so there is nothing to compare against.</summary>
+  NoRemoteBranch,
+  FetchFailed,
+  UpToDate,
+  FastForwarded,
+  BehindRemote,
+  Ahead,
+  Diverged
+}
+
 public sealed record RepositoryStatus(
   string Branch,
   string? LastCommitHash,
@@ -11,7 +26,8 @@ public sealed record RepositoryStatus(
   bool HasUpstream,
   int Ahead,
   int Behind,
-  int ChangedLines);
+  int ChangedLines,
+  VaultSyncState? SyncState);
 
 public sealed record PushResult(string Remote, string Branch, int Ahead, int Behind, bool Pushed, string? CheckpointCommit);
 

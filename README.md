@@ -30,11 +30,11 @@ The server reads these environment variables at startup.
 
 Startup creates the directory and repository when needed, writes `.gitignore` and `.gitattributes`, configures the remote, disables commit and tag signing in the vault, and makes an initial commit. It then fast-forwards the working copy from the remote unless `GIT_NOTES_SYNC_ON_START=false`.
 
-Read tools fast-forward the working copy first so a second machine sees notes pushed from elsewhere. The fetch is rate limited to once per `GIT_NOTES_SYNC_MIN_SECONDS`, fast-forward only, and skipped when offline, when local commits have diverged, or in read-only mode. Sync never creates merge commits and never fails a read.
+Read tools fast-forward the working copy first so a second machine sees notes pushed from elsewhere. The fetch is rate limited to once per `GIT_NOTES_SYNC_MIN_SECONDS`, fast-forward only, and skipped when offline, when local commits have diverged, or in read-only mode. Sync never creates merge commits and never fails a read. A read that could not catch up wraps its payload with a `syncState` and a `warning`, so a stale copy is visible instead of silent.
 
 The vault must be the root of its own repository. A path inside an existing repository is refused instead of touching the parent repository, and the configured branch must already be checked out.
 
-Push commits pending changes, merges the remote branch when behind, then pushes. Tag creation commits pending changes before tagging.
+Push commits pending changes, merges the remote branch when behind, then pushes. A merge that conflicts is aborted and the error names the conflicting paths, and the commits stay local until `git merge` is run in the vault. Tag creation commits pending changes before tagging.
 
 ## Tools
 
@@ -50,7 +50,7 @@ Push commits pending changes, merges the remote branch when behind, then pushes.
 | `delete_note` | destructive | Delete a note. |
 | `get_vault_instructions` | read | Read the vault's instructions file, `INSTRUCTIONS.md` at the vault root. |
 | `set_vault_instructions` | write | Create or replace the instructions file, or clear it with empty content. |
-| `git_status` | read | Branch, last commit, dirty files, ahead and behind counts, and changed lines. |
+| `git_status` | read | Branch, last commit, dirty files, ahead and behind counts, changed lines, and the sync state after fetching. `Diverged` means local commits are stuck until `git merge` is run in the vault. |
 | `commit_notes` | write | Commit all changes with a message. |
 | `push_notes` | write | Commit pending changes, fetch, merge when behind, then push. |
 | `create_tag` | write | Commit pending changes, then create an annotated tag. |

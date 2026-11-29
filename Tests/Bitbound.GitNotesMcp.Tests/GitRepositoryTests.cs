@@ -1,5 +1,6 @@
 using Bitbound.GitNotesMcp.Configuration;
 using Bitbound.GitNotesMcp.Git;
+using Bitbound.GitNotesMcp.Notes;
 
 namespace Bitbound.GitNotesMcp.Tests;
 
@@ -55,10 +56,10 @@ public sealed class GitRepositoryTests
       Assert.Equal(0, TempVault.Git(clone, "commit", "-m", "Add b.").ExitCode);
       Assert.Equal(0, TempVault.Git(clone, "push", "origin", "main").ExitCode);
 
-      Assert.True(await git.SyncAsync(Ct));
+      Assert.Equal(VaultSyncState.FastForwarded, await git.SyncAsync(Ct));
       Assert.True(File.Exists(Path.Combine(vault.Root, "b.md")));
 
-      Assert.False(await git.SyncAsync(Ct));
+      Assert.Equal(VaultSyncState.UpToDate, await git.SyncAsync(Ct));
     }
     finally
     {
@@ -87,7 +88,7 @@ public sealed class GitRepositoryTests
       File.WriteAllText(Path.Combine(vault.Root, "local.md"), "local\n");
       Assert.NotNull(await git.CommitAsync("Add local.", Ct));
 
-      Assert.False(await git.SyncAsync(Ct));
+      Assert.Equal(VaultSyncState.Diverged, await git.SyncAsync(Ct));
       Assert.False(File.Exists(Path.Combine(vault.Root, "b.md")));
     }
     finally
@@ -104,7 +105,56 @@ public sealed class GitRepositoryTests
 
     var offline = vault.Options with { RemoteUrl = Path.Combine(Path.GetTempPath(), "missing-remote-" + Guid.NewGuid().ToString("N")) };
 
-    Assert.False(await TestServices.Git(offline).SyncAsync(Ct));
+    Assert.Equal(VaultSyncState.NoRemoteBranch, await TestServices.Git(offline).SyncAsync(Ct));
+  }
+
+  [Fact]
+  public async Task Status_fetches_before_counting()
+  {
+    using var vault = new TempVault();
+    var (git, _) = await TestServices.CreateAsync(vault, Ct);
+
+    File.WriteAllText(Path.Combine(vault.Root, "a.md"), "a\n");
+    Assert.NotNull(await git.CommitAsync("Add a.", Ct));
+    await git.PushAsync(Ct);
+
+    var clone = CloneWithIdentity(vault);
+    try
+    {
+      File.WriteAllText(Path.Combine(clone, "b.md"), "b\n");
+      Assert.Equal(0, TempVault.Git(clone, "add", "-A").ExitCode);
+      Assert.Equal(0, TempVault.Git(clone, "commit", "-m", "Add b.").ExitCode);
+      Assert.Equal(0, TempVault.Git(clone, "push", "origin", "main").ExitCode);
+
+      var status = await git.GetStatusAsync(Ct);
+      Assert.Equal(VaultSyncState.BehindRemote, status.SyncState);
+      Assert.Equal(0, status.Ahead);
+      Assert.Equal(1, status.Behind);
+    }
+    finally
+    {
+      TempVault.DeleteTree(clone);
+    }
+  }
+
+  [Fact]
+  public async Task Status_reports_a_diverged_vault_as_stuck()
+  {
+    using var vault = new TempVault();
+    var (git, _) = await TestServices.CreateAsync(vault, Ct);
+    var clone = await DivergeAgainstRemoteAsync(vault, git, "remote\n", Ct);
+
+    try
+    {
+      var status = await git.GetStatusAsync(Ct);
+      Assert.Equal(VaultSyncState.Diverged, status.SyncState);
+      Assert.Equal(1, status.Ahead);
+      Assert.Equal(1, status.Behind);
+    }
+    finally
+    {
+      TempVault.DeleteTree(clone);
+    }
   }
 
   private static string CloneWithIdentity(TempVault vault)
@@ -273,5 +323,69 @@ public sealed class GitRepositoryTests
     {
       TempVault.DeleteTree(clone);
     }
+  }
+
+  [Fact]
+  public async Task Push_names_the_paths_that_conflicted()
+  {
+    using var vault = new TempVault();
+    var (git, _) = await TestServices.CreateAsync(vault, Ct);
+    var clone = await DivergeAgainstRemoteAsync(vault, git, "remote\n", Ct);
+
+    try
+    {
+      var error = await Assert.ThrowsAsync<GitCommandException>(() => git.PushAsync(Ct));
+      Assert.Contains("Resolve the conflict", error.Message);
+      Assert.Contains("b.md", error.Message);
+      Assert.Equal(string.Empty, vault.Run("status", "--porcelain").Output.Trim());
+    }
+    finally
+    {
+      TempVault.DeleteTree(clone);
+    }
+  }
+
+  [Fact]
+  public async Task Auto_checkpoint_reports_the_commit_when_the_push_is_blocked()
+  {
+    using var vault = new TempVault(autoCommit: true, threshold: 0, autoPush: true);
+    var (git, store) = await TestServices.CreateAsync(vault, Ct);
+    var service = new NoteService(store, git);
+    var clone = await DivergeAgainstRemoteAsync(vault, git, "remote-conflict\n", Ct);
+
+    try
+    {
+      var mutation = await service.AppendAsync("a.md", "appended\n", Ct);
+
+      Assert.True(mutation.Checkpoint.Committed);
+      Assert.False(mutation.Checkpoint.Pushed);
+      Assert.NotNull(mutation.Checkpoint.Commit);
+      Assert.Contains("Resolve the conflict", mutation.Checkpoint.Error);
+      Assert.NotEqual(0, vault.Run("rev-parse", "--verify", "MERGE_HEAD").ExitCode);
+    }
+    finally
+    {
+      TempVault.DeleteTree(clone);
+    }
+  }
+
+  /// <summary>
+  /// Pushes a remote commit touching b.md, then commits a conflicting b.md locally so the vault is ahead and behind.
+  /// </summary>
+  private static async Task<string> DivergeAgainstRemoteAsync(TempVault vault, GitRepository git, string remoteContent, CancellationToken cancellationToken)
+  {
+    File.WriteAllText(Path.Combine(vault.Root, "a.md"), "a\n");
+    Assert.NotNull(await git.CommitAsync("Add a.", cancellationToken));
+    await git.PushAsync(cancellationToken);
+
+    var clone = CloneWithIdentity(vault);
+    File.WriteAllText(Path.Combine(clone, "b.md"), remoteContent);
+    Assert.Equal(0, TempVault.Git(clone, "add", "-A").ExitCode);
+    Assert.Equal(0, TempVault.Git(clone, "commit", "-m", "Add b.").ExitCode);
+    Assert.Equal(0, TempVault.Git(clone, "push", "origin", "main").ExitCode);
+
+    File.WriteAllText(Path.Combine(vault.Root, "b.md"), "local\n");
+    Assert.NotNull(await git.CommitAsync("Add b. locally.", cancellationToken));
+    return clone;
   }
 }

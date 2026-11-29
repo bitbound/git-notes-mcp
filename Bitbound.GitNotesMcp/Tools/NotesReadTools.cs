@@ -19,8 +19,8 @@ public sealed class NotesReadTools(NoteStore store, NoteSearchService search, Va
     int limit = 200,
     CancellationToken cancellationToken = default)
   {
-    await sync.SyncBeforeReadAsync(cancellationToken);
-    return ToolJson.Serialize(store.List(folder, recursive, limit));
+    var state = await sync.SyncBeforeReadAsync(cancellationToken);
+    return ToolJson.Serialize(store.List(folder, recursive, limit), state);
   }
 
   [McpServerTool(Name = "read_note", ReadOnly = true, OpenWorld = false, Title = "Read note")]
@@ -36,8 +36,8 @@ public sealed class NotesReadTools(NoteStore store, NoteSearchService search, Va
     int? limit = null,
     CancellationToken cancellationToken = default)
   {
-    await sync.SyncBeforeReadAsync(cancellationToken);
-    return ToolJson.Serialize(store.Read(path, heading, offset, limit));
+    var state = await sync.SyncBeforeReadAsync(cancellationToken);
+    return ToolJson.Serialize(store.Read(path, heading, offset, limit), state);
   }
 
   [McpServerTool(Name = "search_notes", ReadOnly = true, OpenWorld = false, Title = "Search notes")]
@@ -57,7 +57,7 @@ public sealed class NotesReadTools(NoteStore store, NoteSearchService search, Va
     int limit = 20,
     CancellationToken cancellationToken = default)
   {
-    await sync.SyncBeforeReadAsync(cancellationToken);
+    var state = await sync.SyncBeforeReadAsync(cancellationToken);
     return ToolJson.Serialize(await search.SearchAsync(
       query,
       folder,
@@ -65,6 +65,6 @@ public sealed class NotesReadTools(NoteStore store, NoteSearchService search, Va
       caseSensitive,
       contextLines,
       limit,
-      cancellationToken));
+      cancellationToken), state);
   }
 }
