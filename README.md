@@ -25,7 +25,8 @@ The server reads these environment variables at startup.
 | `GIT_NOTES_SYNC_MIN_SECONDS` | no | `60` | Minimum seconds between pre-read fetches. `0` fetches before every read. |
 | `GIT_NOTES_GIT_TIMEOUT_SECONDS` | no | `60` | Timeout for local git commands. Network commands use twice this value. |
 | `GIT_NOTES_MAX_FILE_BYTES` | no | `1048576` | Maximum note size for reads and searches. |
-| `GIT_NOTES_ZVEC_ENABLED` | no | `false` | Use `zg` for natural-language search. Requires zvec-grep on PATH. |
+| `GIT_NOTES_ZVEC_ENABLED` | no | `auto` | Natural-language search mode: `auto`, `true`, or `false`. |
+| `GIT_NOTES_ZVEC_COMMAND` | no | `zg` | Command or path for the zvec-grep executable. |
 | `GIT_NOTES_LOG_LEVEL` | no | `Warning` | Minimum log level. Logs go to stderr. |
 
 Startup creates the directory and repository when needed, writes `.gitignore` and `.gitattributes`, configures the remote, disables commit and tag signing in the vault, and makes an initial commit. It then fast-forwards the working copy from the remote unless `GIT_NOTES_SYNC_ON_START=false`.
@@ -61,11 +62,9 @@ Write tools are not registered when `GIT_NOTES_READ_ONLY=true`.
 
 ## Semantic search
 
-Set `GIT_NOTES_ZVEC_ENABLED=true` to search with [zvec-grep](https://github.com/zvec-ai/zvec-grep). The server finds `zg` on PATH, starts it as a stdio MCP child with `zg server --stdio` on the first natural-language search, and stops it when the server exits. Nothing leaves the machine, and no endpoint or token is involved.
+Natural-language search uses [zvec-grep](https://github.com/zvec-ai/zvec-grep) whenever it can. At startup the server resolves `GIT_NOTES_ZVEC_COMMAND` on PATH, builds the index itself with `zg --index <vault>`, and starts `zg --server --stdio` as a child that lives until the server exits, so a fresh vault needs no setup. Indexing uses the default local embedding model, which zvec-grep downloads to `~/.zvec-grep/models` on first use, and zvec-grep refreshes an existing index in the background as you search. Nothing leaves the machine, and no endpoint or token is involved.
 
-The server builds the index itself. Before the first natural-language search it runs `zg index <vault>` once per process, so a fresh vault needs no setup. Indexing uses the default local embedding model, which zvec-grep downloads to `~/.zvec-grep/models` on first use, and zvec-grep refreshes an existing index in the background as you search.
-
-Regex and case-sensitive searches always use the built-in keyword search. If `zg` is missing, indexing fails, or the search fails, the call falls back to keyword search and reports the reason in `fallbackReason`.
+Warm-up runs in the background, so it never delays the first tool call. When the command does not resolve, `auto` records the reason and every later search uses the built-in keyword search and reports it in `fallbackReason`. Set `GIT_NOTES_ZVEC_ENABLED=false` to skip the child process, the index, and the model download entirely, or `true` to retry zvec-grep on every search instead of settling for keyword matching. Regex and case-sensitive searches always use keyword search.
 
 ## Build and test
 

@@ -68,4 +68,56 @@ public sealed class NotesOptionsTests
 
     Assert.Contains("GIT_NOTES_AUTO_COMMIT_THRESHOLD", error.Message);
   }
+
+  [Fact]
+  public void From_WhenZvecIsUnset_DefaultsToAutoAndTheZgCommand()
+  {
+    var options = ParseZvec(null, null);
+
+    Assert.Equal(ZvecSearchMode.Auto, options.ZvecMode);
+    Assert.Equal("zg", options.ZvecCommand);
+  }
+
+  [Fact]
+  public void From_WhenZvecEnabledIsFalse_DisablesZvecSearch()
+  {
+    var options = ParseZvec("false", null);
+
+    Assert.Equal(ZvecSearchMode.Disabled, options.ZvecMode);
+  }
+
+  [Fact]
+  public void From_WhenZvecEnabledIsTrue_RequiresZvecSearch()
+  {
+    var options = ParseZvec("true", null);
+
+    Assert.Equal(ZvecSearchMode.Enabled, options.ZvecMode);
+  }
+
+  [Fact]
+  public void From_WhenZvecCommandIsSet_UsesThatCommand()
+  {
+    var options = ParseZvec("auto", @"C:\tools\zg.cmd");
+
+    Assert.Equal(ZvecSearchMode.Auto, options.ZvecMode);
+    Assert.Equal(@"C:\tools\zg.cmd", options.ZvecCommand);
+  }
+
+  [Fact]
+  public void From_WhenZvecEnabledIsUnrecognized_Throws()
+  {
+    var error = Assert.Throws<NotesConfigurationException>(() => ParseZvec("maybe", null));
+
+    Assert.Contains("GIT_NOTES_ZVEC_ENABLED", error.Message);
+  }
+
+  private static NotesOptions ParseZvec(string? enabled, string? command) =>
+    NotesOptions.From(name => name switch
+    {
+      "GIT_NOTES_VAULT_PATH" => Path.Combine(Path.GetTempPath(), "notes"),
+      "GIT_NOTES_REMOTE_URL" => "https://example.com/notes.git",
+      "GIT_NOTES_ZVEC_ENABLED" => enabled,
+      "GIT_NOTES_ZVEC_COMMAND" => command,
+      _ => null
+    });
 }

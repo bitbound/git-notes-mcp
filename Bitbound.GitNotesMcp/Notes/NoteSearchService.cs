@@ -31,7 +31,7 @@ public sealed class NoteSearchService(
       glob = relative == "." ? "**/*" : $"{relative.TrimEnd('/')}/**";
     }
 
-    string? fallbackReason = null;
+    string? fallbackReason = zvec.UnavailableReason;
     if (zvec.IsEnabled && !regex && !caseSensitive)
     {
       try

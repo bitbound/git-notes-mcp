@@ -64,5 +64,9 @@ catch (Exception ex)
   return 1;
 }
 
+var zvec = host.Services.GetRequiredService<ZvecSearchBackend>();
+var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+_ = Task.Run(() => zvec.WarmupAsync(lifetime.ApplicationStopping));
+
 await host.RunAsync();
 return 0;
