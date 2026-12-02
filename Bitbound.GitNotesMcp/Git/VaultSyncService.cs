@@ -17,37 +17,41 @@ public sealed class VaultSyncService(
   private readonly SemaphoreSlim _gate = new(1, 1);
   private DateTimeOffset _lastSyncUtc = DateTimeOffset.MinValue;
 
-  public async Task SyncBeforeReadAsync(CancellationToken cancellationToken = default)
+  /// <summary>
+  /// Returns where the working copy ended up, or null when no fetch ran so the caller knows nothing new was learned.
+  /// </summary>
+  public async Task<VaultSyncState?> SyncBeforeReadAsync(CancellationToken cancellationToken = default)
   {
     if (!options.SyncBeforeRead || options.ReadOnly)
     {
-      return;
+      return null;
     }
 
     if (IsThrottled())
     {
-      return;
+      return null;
     }
 
     // A read should never queue behind an in-flight fetch. Serve the local copy instead.
     if (!await _gate.WaitAsync(TimeSpan.Zero, cancellationToken))
     {
-      return;
+      return null;
     }
 
     try
     {
       if (IsThrottled())
       {
-        return;
+        return null;
       }
 
       _lastSyncUtc = _clock.GetUtcNow();
-      await git.SyncAsync(cancellationToken);
+      return await git.SyncAsync(cancellationToken);
     }
     catch (GitCommandException ex)
     {
       logger.LogWarning(ex, "The pre-read sync failed. Serving the local copy.");
+      return VaultSyncState.FetchFailed;
     }
     finally
     {

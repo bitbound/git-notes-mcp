@@ -12,7 +12,7 @@ public sealed class VaultInstructionsReadTools(NoteStore store, VaultSyncService
   [Description("Read the vault's instructions file, INSTRUCTIONS.md at the vault root, which carries the layout and design-summary rules agents must follow before writing notes. Returns exists=false when the file is absent.")]
   public async Task<string> GetVaultInstructions(CancellationToken cancellationToken = default)
   {
-    await sync.SyncBeforeReadAsync(cancellationToken);
-    return ToolJson.Serialize(store.GetInstructions());
+    var state = await sync.SyncBeforeReadAsync(cancellationToken);
+    return ToolJson.Serialize(store.GetInstructions(), state);
   }
 }

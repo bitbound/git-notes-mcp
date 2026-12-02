@@ -158,19 +158,8 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
       ? 0
       : status.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
 
-    var ahead = 0;
-    var behind = 0;
-    var counts = await GitAsync(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], cancellationToken, throwOnFailure: false);
-    var hasUpstream = counts.Success;
-    if (hasUpstream)
-    {
-      var parts = counts.StandardOutput.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-      if (parts.Length >= 2)
-      {
-        _ = int.TryParse(parts[0], out ahead);
-        _ = int.TryParse(parts[1], out behind);
-      }
-    }
+    var syncState = options.ReadOnly ? (VaultSyncState?)null : await EvaluateSyncStateAsync(cancellationToken);
+    var (hasUpstream, ahead, behind) = await CountAgainstAsync("@{upstream}", cancellationToken);
 
     var changedLines = await CountChangedLinesAsync(cancellationToken);
 
@@ -185,7 +174,8 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
       hasUpstream,
       ahead,
       behind,
-      changedLines);
+      changedLines,
+      syncState);
   }
 
   public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -284,13 +274,13 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
   /// <summary>
   /// Fast-forwards the working copy to the remote branch when it is strictly behind.
   /// Never merges or conflicts. Failures are logged and skipped so reads and startup keep working offline.
-  /// Returns true when the working copy changed.
+  /// Returns null when syncing is switched off.
   /// </summary>
-  public async Task<bool> SyncAsync(CancellationToken cancellationToken = default)
+  public async Task<VaultSyncState?> SyncAsync(CancellationToken cancellationToken = default)
   {
     if (options.ReadOnly)
     {
-      return false;
+      return null;
     }
 
     await _writeLock.WaitAsync(cancellationToken);
@@ -298,57 +288,44 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     {
       var remote = options.RemoteName;
       var branch = options.Branch;
-      var timeoutSeconds = options.GitTimeoutSeconds * 2;
+      var state = await EvaluateSyncStateAsync(cancellationToken);
 
-      var hasRemote = (await GitAsync(["remote", "get-url", remote], cancellationToken, throwOnFailure: false)).Success;
-      if (!hasRemote)
+      if (state != VaultSyncState.BehindRemote)
       {
-        return false;
+        if (state == VaultSyncState.Diverged)
+        {
+          logger.LogWarning(
+            "Local commits have diverged from {Remote}/{Branch}. Reads serve a stale copy and nothing can be pushed until this is resolved by hand: git -C {Vault} merge {Remote}/{Branch}.",
+            remote,
+            branch,
+            options.VaultPath,
+            remote,
+            branch);
+        }
+        else if (state == VaultSyncState.FetchFailed)
+        {
+          logger.LogWarning("Could not fetch {Remote}. Continuing with the local copy.", remote);
+        }
+
+        return state;
       }
 
-      var fetch = await GitAsync(["fetch", remote], cancellationToken, throwOnFailure: false, timeoutSeconds: timeoutSeconds);
-      if (!fetch.Success)
-      {
-        logger.LogWarning("Could not fetch {Remote}. Continuing with the local copy. {Error}", remote, GitCommandRunner.Redact(fetch.StandardError).Trim());
-        return false;
-      }
-
-      var remoteRef = await GitAsync(["rev-parse", "--verify", $"refs/remotes/{remote}/{branch}"], cancellationToken, throwOnFailure: false);
-      if (!remoteRef.Success)
-      {
-        return false;
-      }
-
-      var counts = await GitAsync(
-        ["rev-list", "--left-right", "--count", $"HEAD...{remote}/{branch}"],
-        cancellationToken,
-        throwOnFailure: false);
-      if (!counts.Success)
-      {
-        return false;
-      }
-
-      var parts = counts.StandardOutput.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-      if (parts.Length < 2 || !int.TryParse(parts[1], out var behind) || behind == 0)
-      {
-        return false;
-      }
-
+      var (_, _, behind) = await CountAgainstAsync($"{remote}/{branch}", cancellationToken);
       var merge = await GitAsync(
         ["merge", "--ff-only", "--no-edit", $"{remote}/{branch}"],
         cancellationToken,
         throwOnFailure: false,
-        timeoutSeconds: timeoutSeconds);
+        timeoutSeconds: options.GitTimeoutSeconds * 2);
 
       if (!merge.Success)
       {
         await GitAsync(["merge", "--abort"], cancellationToken, throwOnFailure: false);
         logger.LogWarning("Could not fast-forward to {Remote}/{Branch}. Continuing with the local copy.", remote, branch);
-        return false;
+        return VaultSyncState.Diverged;
       }
 
       logger.LogInformation("Fast-forwarded {Count} commit(s) from {Remote}/{Branch}.", behind, remote, branch);
-      return true;
+      return VaultSyncState.FastForwarded;
     }
     finally
     {
@@ -363,6 +340,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
       return CheckpointResult.None;
     }
 
+    string? commit = null;
     try
     {
       int? changedLines = null;
@@ -375,7 +353,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
         }
       }
 
-      var commit = await CommitAsync(options.AutoCommitMessage, cancellationToken);
+      commit = await CommitAsync(options.AutoCommitMessage, cancellationToken);
       var pushed = false;
       if (commit is not null && options.AutoPush)
       {
@@ -388,7 +366,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     catch (Exception ex)
     {
       logger.LogWarning(ex, "The automatic checkpoint failed.");
-      return new CheckpointResult(true, false, false, null, ex.Message, null);
+      return new CheckpointResult(true, commit is not null, false, commit, ex.Message, null);
     }
   }
 
@@ -479,6 +457,9 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     }
   }
 
+  private static bool IsMissingRemoteBranch(string standardError) =>
+    standardError.Contains("couldn't find remote ref", StringComparison.OrdinalIgnoreCase);
+
   private static string NormalizeUrl(string url)
   {
     var normalized = url.Trim().TrimEnd('/', '\\').Replace('\\', '/');
@@ -530,6 +511,27 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     await GitAsync(["-c", "commit.gpgsign=false", "commit", "-m", message], cancellationToken);
     var hash = await GitAsync(["rev-parse", "HEAD"], cancellationToken);
     return hash.StandardOutput.Trim();
+  }
+
+  private async Task<(bool Known, int Ahead, int Behind)> CountAgainstAsync(string target, CancellationToken cancellationToken)
+  {
+    var counts = await GitAsync(
+      ["rev-list", "--left-right", "--count", $"HEAD...{target}"],
+      cancellationToken,
+      throwOnFailure: false);
+
+    if (!counts.Success)
+    {
+      return (false, 0, 0);
+    }
+
+    var parts = counts.StandardOutput.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+    if (parts.Length < 2 || !int.TryParse(parts[0], out var ahead) || !int.TryParse(parts[1], out var behind))
+    {
+      return (false, 0, 0);
+    }
+
+    return (true, ahead, behind);
   }
 
   private int CountLines(string path)
@@ -634,6 +636,41 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     return ignoreChanged || attributesChanged;
   }
 
+  private async Task<VaultSyncState> EvaluateSyncStateAsync(CancellationToken cancellationToken)
+  {
+    var remote = options.RemoteName;
+    var branch = options.Branch;
+
+    if (!(await GitAsync(["remote", "get-url", remote], cancellationToken, throwOnFailure: false)).Success)
+    {
+      return VaultSyncState.NoRemoteBranch;
+    }
+
+    var fetch = await GitAsync(["fetch", remote], cancellationToken, throwOnFailure: false, timeoutSeconds: options.GitTimeoutSeconds * 2);
+    if (!fetch.Success && !IsMissingRemoteBranch(fetch.StandardError))
+    {
+      return VaultSyncState.FetchFailed;
+    }
+
+    if (!(await GitAsync(["rev-parse", "--verify", $"refs/remotes/{remote}/{branch}"], cancellationToken, throwOnFailure: false)).Success)
+    {
+      return VaultSyncState.NoRemoteBranch;
+    }
+
+    var (known, ahead, behind) = await CountAgainstAsync($"{remote}/{branch}", cancellationToken);
+    if (!known)
+    {
+      return VaultSyncState.FetchFailed;
+    }
+
+    if (behind > 0)
+    {
+      return ahead > 0 ? VaultSyncState.Diverged : VaultSyncState.BehindRemote;
+    }
+
+    return ahead > 0 ? VaultSyncState.Ahead : VaultSyncState.UpToDate;
+  }
+
   private async Task<string?> GetRepositoryRootAsync(CancellationToken cancellationToken)
   {
     var result = await GitAsync(["rev-parse", "--show-toplevel"], cancellationToken, throwOnFailure: false);
@@ -662,7 +699,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
       : await CommitCoreAsync("Checkpoint before push.", cancellationToken);
 
     var fetch = await GitAsync(["fetch", remote], cancellationToken, throwOnFailure: false, timeoutSeconds: timeoutSeconds);
-    if (!fetch.Success && !fetch.StandardError.Contains("couldn't find remote ref", StringComparison.OrdinalIgnoreCase))
+    if (!fetch.Success && !IsMissingRemoteBranch(fetch.StandardError))
     {
       throw new GitCommandException($"Could not fetch {remote}. {GitCommandRunner.Redact(fetch.StandardError).Trim()}");
     }
@@ -673,20 +710,9 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
 
     if (remoteExists)
     {
-      var counts = await GitAsync(
-        ["rev-list", "--left-right", "--count", $"HEAD...{remote}/{branch}"],
-        cancellationToken,
-        throwOnFailure: false);
-
-      if (counts.Success)
-      {
-        var parts = counts.StandardOutput.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length >= 2)
-        {
-          _ = int.TryParse(parts[0], out ahead);
-          _ = int.TryParse(parts[1], out behind);
-        }
-      }
+      var counts = await CountAgainstAsync($"{remote}/{branch}", cancellationToken);
+      ahead = counts.Ahead;
+      behind = counts.Behind;
 
       if (behind > 0)
       {
@@ -698,7 +724,9 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
         if (!merge.Success)
         {
           await GitAsync(["merge", "--abort"], cancellationToken, throwOnFailure: false);
-          throw new GitCommandException($"Merging {remote}/{branch} failed. Resolve the conflict manually. {GitCommandRunner.Redact(merge.StandardError).Trim()}");
+          // Git reports the conflicting paths on stdout and leaves stderr empty.
+          var detail = $"{GitCommandRunner.Redact(merge.StandardOutput).Trim()} {GitCommandRunner.Redact(merge.StandardError).Trim()}";
+          throw new GitCommandException($"Merging {remote}/{branch} failed. Resolve the conflict manually in {options.VaultPath}. {detail}".Trim());
         }
       }
     }
