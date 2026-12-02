@@ -38,9 +38,9 @@ public sealed record NotesOptions
 
   public long MaxFileBytes { get; init; } = 1024 * 1024;
 
-  public bool ZvecEnabled { get; init; }
+  public ZvecSearchMode ZvecMode { get; init; } = ZvecSearchMode.Auto;
 
-  internal string ZvecCommand { get; init; } = "zg";
+  public string ZvecCommand { get; init; } = "zg";
 
   public LogLevel LogLevel { get; init; } = LogLevel.Warning;
 
@@ -77,7 +77,8 @@ public sealed record NotesOptions
       SyncMinSeconds = GetInt(get, "GIT_NOTES_SYNC_MIN_SECONDS", 60, 0, 3600),
       GitTimeoutSeconds = GetInt(get, "GIT_NOTES_GIT_TIMEOUT_SECONDS", 60, 5, 600),
       MaxFileBytes = GetLong(get, "GIT_NOTES_MAX_FILE_BYTES", 1024 * 1024, 1024, 64 * 1024 * 1024),
-      ZvecEnabled = GetBool(get, "GIT_NOTES_ZVEC_ENABLED", false),
+      ZvecMode = GetZvecSearchMode(get, "GIT_NOTES_ZVEC_ENABLED", ZvecSearchMode.Auto),
+      ZvecCommand = GetString(get, "GIT_NOTES_ZVEC_COMMAND", "zg"),
       LogLevel = GetLogLevel(get, "GIT_NOTES_LOG_LEVEL", LogLevel.Warning)
     };
   }
@@ -118,6 +119,23 @@ public sealed record NotesOptions
       "true" or "1" or "yes" => true,
       "false" or "0" or "no" => false,
       _ => throw new NotesConfigurationException($"{name} must be true or false.")
+    };
+  }
+
+  private static ZvecSearchMode GetZvecSearchMode(Func<string, string?> get, string name, ZvecSearchMode fallback)
+  {
+    var value = get(name);
+    if (string.IsNullOrWhiteSpace(value))
+    {
+      return fallback;
+    }
+
+    return value.Trim().ToLowerInvariant() switch
+    {
+      "auto" => ZvecSearchMode.Auto,
+      "true" or "1" or "yes" => ZvecSearchMode.Enabled,
+      "false" or "0" or "no" => ZvecSearchMode.Disabled,
+      _ => throw new NotesConfigurationException($"{name} must be auto, true, or false.")
     };
   }
 

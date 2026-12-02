@@ -18,12 +18,16 @@ public sealed class ZvecSearchBackend(
 {
   private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
   private static readonly TimeSpan IndexTimeout = TimeSpan.FromMinutes(5);
+
   private readonly SemaphoreSlim _gate = new(1, 1);
 
   private McpClient? _client;
   private bool _indexAttempted;
+  private string? _resolvedCommand;
+  private volatile string? _unavailableReason;
 
-  public bool IsEnabled => options.ZvecEnabled;
+  public bool IsEnabled => options.ZvecMode != ZvecSearchMode.Disabled && _unavailableReason is null;
+  public string? UnavailableReason => _unavailableReason;
 
   public async ValueTask DisposeAsync()
   {
@@ -73,6 +77,69 @@ public sealed class ZvecSearchBackend(
     }
   }
 
+  public async Task WarmupAsync(CancellationToken cancellationToken)
+  {
+    if (!IsEnabled)
+    {
+      return;
+    }
+
+    try
+    {
+      await GetClientAsync(cancellationToken);
+      logger.LogInformation("zvec-grep natural-language search is ready from {Command}.", _resolvedCommand);
+    }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+      throw;
+    }
+    catch (ZvecUnavailableException ex) when (options.ZvecMode == ZvecSearchMode.Auto)
+    {
+      _unavailableReason = ex.Message;
+      logger.LogWarning("{Reason} Natural-language search uses keyword matching.", ex.Message);
+    }
+    catch (Exception ex)
+    {
+      logger.LogWarning(ex, "zvec-grep did not start. Natural-language search will try again on the next request.");
+    }
+  }
+
+  private static ProcessStartInfo CreateIndexStartInfo(string target, string root)
+  {
+    var startInfo = new ProcessStartInfo
+    {
+      WorkingDirectory = root,
+      RedirectStandardInput = true,
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      UseShellExecute = false,
+      StandardOutputEncoding = Encoding.UTF8,
+      StandardErrorEncoding = Encoding.UTF8
+    };
+
+    if (OperatingSystem.IsWindows() && IsShellScript(target))
+    {
+      startInfo.FileName = "cmd.exe";
+      // /s stops cmd from stripping the quotes .NET adds around a path containing spaces.
+      startInfo.ArgumentList.Add("/d");
+      startInfo.ArgumentList.Add("/s");
+      startInfo.ArgumentList.Add("/c");
+      startInfo.ArgumentList.Add(target);
+    }
+    else
+    {
+      startInfo.FileName = target;
+    }
+
+    startInfo.ArgumentList.Add("--index");
+    startInfo.ArgumentList.Add(root);
+    return startInfo;
+  }
+
+  private static bool IsShellScript(string target) =>
+    target.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+    || target.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
   private static void TryKill(Process process)
   {
     try
@@ -96,21 +163,9 @@ public sealed class ZvecSearchBackend(
 
     _indexAttempted = true;
 
-    var startInfo = new ProcessStartInfo(options.ZvecCommand)
-    {
-      WorkingDirectory = resolver.Root,
-      RedirectStandardInput = true,
-      RedirectStandardOutput = true,
-      RedirectStandardError = true,
-      UseShellExecute = false,
-      StandardOutputEncoding = Encoding.UTF8,
-      StandardErrorEncoding = Encoding.UTF8
-    };
+    var target = ResolveCommand();
 
-    startInfo.ArgumentList.Add("index");
-    startInfo.ArgumentList.Add(resolver.Root);
-
-    using var process = new Process { StartInfo = startInfo };
+    using var process = new Process { StartInfo = CreateIndexStartInfo(target, resolver.Root) };
     try
     {
       process.Start();
@@ -119,7 +174,7 @@ public sealed class ZvecSearchBackend(
     }
     catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
     {
-      throw new McpException($"'{options.ZvecCommand}' was not found on PATH. Install zvec-grep or set GIT_NOTES_ZVEC_ENABLED=false.");
+      throw new ZvecUnavailableException($"'{target}' could not be started. {ex.Message}");
     }
 
     var standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
@@ -136,7 +191,7 @@ public sealed class ZvecSearchBackend(
     {
       TryKill(process);
       cancellationToken.ThrowIfCancellationRequested();
-      throw new McpException($"'{options.ZvecCommand} index' timed out after {IndexTimeout.TotalMinutes:0} minutes.");
+      throw new McpException($"'{target} index' timed out after {IndexTimeout.TotalMinutes:0} minutes.");
     }
 
     var error = (await standardError).Trim();
@@ -146,7 +201,7 @@ public sealed class ZvecSearchBackend(
 
     if (process.ExitCode != 0)
     {
-      throw new McpException($"'{options.ZvecCommand} index' failed with exit code {process.ExitCode}. {detail}");
+      throw new McpException($"'{target} index' failed with exit code {process.ExitCode}. {detail}");
     }
   }
 
@@ -167,11 +222,12 @@ public sealed class ZvecSearchBackend(
 
       await EnsureIndexedAsync(cancellationToken);
 
+      var target = ResolveCommand();
       var transport = new StdioClientTransport(new StdioClientTransportOptions
       {
         Name = "zvec-grep",
-        Command = options.ZvecCommand,
-        Arguments = ["server", "--stdio"],
+        Command = target,
+        Arguments = ["--server", "--stdio"],
         WorkingDirectory = resolver.Root,
         StandardErrorLines = line => logger.LogDebug("zvec-grep: {Line}", line)
       });
@@ -185,10 +241,10 @@ public sealed class ZvecSearchBackend(
       }
       catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
       {
-        throw new McpException($"Timed out starting '{options.ZvecCommand} server --stdio'.");
+        throw new McpException($"Timed out starting '{target} server --stdio'.");
       }
 
-      logger.LogInformation("Started zvec-grep from {Command}.", options.ZvecCommand);
+      logger.LogInformation("Started zvec-grep from {Command}.", target);
       return _client;
     }
     finally
@@ -222,5 +278,19 @@ public sealed class ZvecSearchBackend(
         logger.LogDebug(ex, "Disposing the zvec-grep client failed.");
       }
     }
+  }
+
+  private string ResolveCommand()
+  {
+    if (_resolvedCommand is not null)
+    {
+      return _resolvedCommand;
+    }
+
+    var target = ZvecCommandResolver.Resolve(options.ZvecCommand, Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows())
+      ?? throw new ZvecUnavailableException($"'{options.ZvecCommand}' was not found on PATH. Install zvec-grep, set GIT_NOTES_ZVEC_COMMAND to its full path, or set GIT_NOTES_ZVEC_ENABLED=false.");
+
+    _resolvedCommand = target;
+    return target;
   }
 }

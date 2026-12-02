@@ -1,3 +1,5 @@
+using Bitbound.GitNotesMcp.Configuration;
+
 namespace Bitbound.GitNotesMcp.Tests;
 
 public sealed class NoteSearchServiceTests
@@ -5,12 +7,14 @@ public sealed class NoteSearchServiceTests
   private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
   [Fact]
-  public async Task Keyword_search_is_used_when_zvec_is_not_configured()
+  public async Task Keyword_search_is_used_when_zvec_is_disabled()
   {
     using var vault = new TempVault();
     var (_, store) = await TestServices.CreateAsync(vault, Ct);
     store.Create("a.md", "alpha\n", overwrite: false);
-    var search = TestServices.Search(vault.Options, store);
+
+    var options = vault.Options with { ZvecMode = ZvecSearchMode.Disabled };
+    var search = TestServices.Search(options, TestServices.Store(options));
 
     var result = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
 
@@ -27,7 +31,7 @@ public sealed class NoteSearchServiceTests
     var (_, store) = await TestServices.CreateAsync(vault, Ct);
     store.Create("a.md", "alpha\n", overwrite: false);
 
-    var options = vault.Options with { ZvecEnabled = true, ZvecCommand = "/nonexistent/zvec-grep" };
+    var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = "/nonexistent/zvec-grep" };
     var search = TestServices.Search(options, TestServices.Store(options));
 
     var result = await search.SearchAsync("al.ha", folder: null, regex: true, caseSensitive: false, contextLines: 0, limit: 10, Ct);
@@ -43,7 +47,7 @@ public sealed class NoteSearchServiceTests
     var (_, store) = await TestServices.CreateAsync(vault, Ct);
     store.Create("a.md", "alpha\n", overwrite: false);
 
-    var options = vault.Options with { ZvecEnabled = true, ZvecCommand = "/nonexistent/zvec-grep" };
+    var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = "/nonexistent/zvec-grep" };
     var search = TestServices.Search(options, TestServices.Store(options));
 
     var result = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
