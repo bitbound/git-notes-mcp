@@ -57,9 +57,9 @@ public sealed class NoteService(NoteStore store, CheckpointScheduler scheduler, 
       {
         vaultHandle = await vaultLock.AcquireAsync(cancellationToken);
       }
-      catch (McpException ex)
+      catch (Exception ex) when (ex is not OperationCanceledException)
       {
-        // File durability outranks git serialization, so a busy lock still lets the write land.
+        // File durability outranks git serialization, so a busy or faulty lock still lets the write land.
         lockError = ex.Message;
       }
 

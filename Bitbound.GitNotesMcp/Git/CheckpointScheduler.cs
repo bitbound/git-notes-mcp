@@ -154,6 +154,12 @@ public sealed class CheckpointScheduler(
     {
       result = new CheckpointResult(true, false, false, null, ex.Message, null);
     }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      // The note is already on disk; a failing git or lock probe must not fail the whole mutation.
+      logger.LogWarning(ex, "The checkpoint attempt failed unexpectedly.");
+      result = new CheckpointResult(true, false, false, null, ex.Message, null);
+    }
 
     _lastFlushUtc = _clock.GetUtcNow();
     _pending = false;
