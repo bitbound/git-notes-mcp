@@ -27,21 +27,14 @@ jobs:
       with:
         dotnet-version: '10.x'
 
-    - name: Build (dev)
-      if: ${{ inputs.prerelease }}
-      run: dotnet build Bitbound.GitNotesMcp.slnx --configuration Release -p:FileVersion="${{ env.PKG_VERSION }}" -p:AssemblyVersion="${{ env.PKG_VERSION }}" -p:VersionPrefix="${{ env.PKG_VERSION }}" -p:VersionSuffix="dev"
-
-    - name: Build (prod)
-      if: ${{ inputs.prerelease == false }}
-      run: dotnet build Bitbound.GitNotesMcp.slnx --configuration Release -p:FileVersion="${{ env.PKG_VERSION }}" -p:AssemblyVersion="${{ env.PKG_VERSION }}" -p:VersionPrefix="${{ env.PKG_VERSION }}"
-
+    # Pack builds each RuntimeIdentifier itself. A prior RID-less build leaves no per-RID publish output to reuse, so --no-build fails here.
     - name: Pack (dev)
       if: ${{ inputs.prerelease }}
-      run: dotnet pack Bitbound.GitNotesMcp.slnx --configuration Release --no-build -p:PackageVersion=${{ env.PKG_VERSION }}-dev
+      run: dotnet pack Bitbound.GitNotesMcp.slnx --configuration Release -p:FileVersion="${{ env.PKG_VERSION }}" -p:AssemblyVersion="${{ env.PKG_VERSION }}" -p:VersionPrefix="${{ env.PKG_VERSION }}" -p:VersionSuffix="dev" -p:PackageVersion="${{ env.PKG_VERSION }}-dev" -p:SelfContained=true
 
     - name: Pack (prod)
       if: ${{ inputs.prerelease == false }}
-      run: dotnet pack Bitbound.GitNotesMcp.slnx --configuration Release --no-build -p:PackageVersion=${{ env.PKG_VERSION }}
+      run: dotnet pack Bitbound.GitNotesMcp.slnx --configuration Release -p:FileVersion="${{ env.PKG_VERSION }}" -p:AssemblyVersion="${{ env.PKG_VERSION }}" -p:VersionPrefix="${{ env.PKG_VERSION }}" -p:PackageVersion="${{ env.PKG_VERSION }}" -p:SelfContained=true
 
     - name: NuGet login (OIDC)
       if: github.ref == 'refs/heads/main'
