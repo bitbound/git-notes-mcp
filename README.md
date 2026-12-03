@@ -102,7 +102,7 @@ MCP client entry:
 
 ## Local publish
 
-Both scripts pack into `NUGET_LOCAL_SOURCE` when set, otherwise `~/.nuget/local-packages`, and bump the patch version from the highest package already there.
+Both scripts pack into `NUGET_LOCAL_SOURCE` when set, otherwise `~/.nuget/local-packages`, and bump the patch version from the highest package already there. Each pack produces a pointer package plus self-contained per-RID packages (`win-x64`, `linux-x64`, `osx-arm64`), so no .NET runtime needs to be installed on the target machine. `dotnet tool install` and `dnx` pick the matching RID automatically.
 
 ```powershell
 ./publish-local.ps1
