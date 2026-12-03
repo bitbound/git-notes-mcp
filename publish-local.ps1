@@ -34,7 +34,7 @@ if ($null -ne $highest) {
 
 $ProjectFile = Join-Path (Join-Path $RepoDir "Bitbound.GitNotesMcp") "Bitbound.GitNotesMcp.csproj"
 
-dotnet pack $ProjectFile -c Release -p:VersionPrefix=$VersionPrefix -o $LocalSourceDir
+dotnet pack $ProjectFile -c Release -p:VersionPrefix=$VersionPrefix -p:SelfContained=true -o $LocalSourceDir
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet pack failed with exit code $LASTEXITCODE."
 }

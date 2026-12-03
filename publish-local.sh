@@ -27,7 +27,7 @@ else
     version="1.0.0"
 fi
 
-dotnet pack "$project_file" -c Release -p:VersionPrefix="$version" -o "$local_source"
+dotnet pack "$project_file" -c Release -p:VersionPrefix="$version" -p:SelfContained=true -o "$local_source"
 
 echo
 echo "Published $package_id $version"
