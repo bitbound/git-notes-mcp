@@ -99,7 +99,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
         ? null
         : await CommitCoreAsync($"Checkpoint before tag '{name}'.", cancellationToken);
 
-      await GitAsync(["tag", "-a", name, "-m", message], cancellationToken);
+      await GitAsync(["-c", "tag.gpgsign=false", "tag", "-a", name, "-m", message], cancellationToken);
       var commit = (await GitAsync(["rev-parse", "HEAD"], cancellationToken)).StandardOutput.Trim();
 
       var pushed = false;
@@ -224,9 +224,9 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
       await GitAsync(["config", "user.email", options.UserEmail], cancellationToken);
     }
 
-    // Signed commits need a usable gpg-agent, which a headless server has no way to provide.
-    await GitAsync(["config", "commit.gpgsign", "false"], cancellationToken);
-    await GitAsync(["config", "tag.gpgsign", "false"], cancellationToken);
+    // Signed commits and tags need a usable gpg-agent, which a headless server has no way to provide.
+    await TrySetConfigAsync("commit.gpgsign", "false", cancellationToken);
+    await TrySetConfigAsync("tag.gpgsign", "false", cancellationToken);
 
     await EnsureIdentityAsync(cancellationToken);
     var setupChanged = EnsureSetupFiles();
@@ -738,5 +738,29 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     }
 
     return new PushResult(remote, branch, ahead, behind, true, checkpoint);
+  }
+
+  // Concurrent server instances starting together race on .git/config. These values are
+  // belt-and-braces (writes also pass -c overrides), so a lost race must not fail startup.
+  private async Task TrySetConfigAsync(string key, string value, CancellationToken cancellationToken)
+  {
+    var current = await GitAsync(["config", "--get", "--local", key], cancellationToken, throwOnFailure: false);
+    if (string.Equals(current.StandardOutput.Trim(), value, StringComparison.OrdinalIgnoreCase))
+    {
+      return;
+    }
+
+    for (var attempt = 1; attempt <= 3; attempt++)
+    {
+      var write = await GitAsync(["config", key, value], cancellationToken, throwOnFailure: false);
+      if (write.Success)
+      {
+        return;
+      }
+
+      await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), cancellationToken);
+    }
+
+    logger.LogWarning("Could not set {Key}={Value} in the vault. Per-command signing overrides still apply.", key, value);
   }
 }

@@ -368,6 +368,23 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
   private static string NormalizeHeading(string heading) =>
     string.Join(' ', heading.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim();
 
+  // Windows scanners can briefly hold the destination right after the temp file is written.
+  private static void TryReplaceFile(string temp, string path)
+  {
+    for (var attempt = 1; ; attempt++)
+    {
+      try
+      {
+        File.Move(temp, path, overwrite: true);
+        return;
+      }
+      catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException) && attempt < 5)
+      {
+        Thread.Sleep(25 * attempt);
+      }
+    }
+  }
+
   private static void WriteAtomic(string path, string content)
   {
     var directory = Path.GetDirectoryName(path) ?? throw new InvalidOperationException("The note path has no directory.");
@@ -391,23 +408,6 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
       if (File.Exists(temp))
       {
         File.Delete(temp);
-      }
-    }
-  }
-
-  // Windows scanners can briefly hold the destination right after the temp file is written.
-  private static void TryReplaceFile(string temp, string path)
-  {
-    for (var attempt = 1; ; attempt++)
-    {
-      try
-      {
-        File.Move(temp, path, overwrite: true);
-        return;
-      }
-      catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException) && attempt < 5)
-      {
-        Thread.Sleep(25 * attempt);
       }
     }
   }
