@@ -127,16 +127,34 @@ public sealed class CheckpointSchedulerTests
     Assert.Null(scheduler.LastCheckpointError);
   }
 
+  [Fact]
+  public async Task FlushAsync_Force_IgnoresThreshold_WhileAutoPathsRespectIt()
+  {
+    using var vault = new TempVault(autoCommit: true, threshold: 1000);
+    var (scheduler, _, _, _, _) = await CreateAsync(vault, threshold: 1000);
+    File.WriteAllText(Path.Combine(vault.Root, "small.md"), "tiny\n");
+
+    var auto = await scheduler.CheckpointAsync(Ct);
+    Assert.False(auto.Attempted);
+    Assert.Contains("small.md", vault.Run("status", "--porcelain").Output);
+
+    var forced = await scheduler.FlushAsync(force: true, Ct);
+
+    Assert.True(forced.Committed);
+    Assert.DoesNotContain("small.md", vault.Run("status", "--porcelain").Output);
+  }
+
   private static async Task<(CheckpointScheduler Scheduler, VaultLock Lock, GitRepository Git, NoteStore Store, ManualTimeProvider Clock)> CreateAsync(
     TempVault vault,
     int autoFlushSeconds = 30,
     int gitTimeoutSeconds = 60,
-    bool autoCommit = true)
+    bool autoCommit = true,
+    int threshold = 0)
   {
     var options = vault.Options with
     {
       AutoCommit = autoCommit,
-      AutoCommitThreshold = 0,
+      AutoCommitThreshold = threshold,
       AutoFlushSeconds = autoFlushSeconds,
       GitTimeoutSeconds = gitTimeoutSeconds
     };

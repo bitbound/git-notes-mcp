@@ -80,7 +80,7 @@ public sealed class GitWriteTools(NotesOptions options, GitRepository git, Check
   [McpServerTool(Name = "flush_notes", Destructive = false, OpenWorld = false, Title = "Flush vault changes")]
   [Description("Commit and push deferred vault changes now instead of waiting for the automatic flush window. Returns the checkpoint result, including any error.")]
   public async Task<string> Flush(CancellationToken cancellationToken = default) =>
-    ToolJson.Serialize(await scheduler.FlushAsync(cancellationToken));
+    ToolJson.Serialize(await scheduler.FlushAsync(force: true, cancellationToken));
 
   [McpServerTool(Name = "push_notes", Destructive = false, OpenWorld = true, Title = "Push notes")]
   [Description("Commit pending changes, fetch the remote, merge when behind, then push the current branch.")]

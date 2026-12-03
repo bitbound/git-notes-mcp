@@ -231,7 +231,7 @@ public sealed class GitRepositoryTests
     var (git, _) = await TestServices.CreateAsync(vault, Ct);
     File.WriteAllText(Path.Combine(vault.Root, "note.md"), "one\ntwo\n");
 
-    var result = await git.TryAutoCheckpointAsync(Ct);
+    var result = await git.TryAutoCheckpointAsync(cancellationToken: Ct);
 
     Assert.False(result.Committed);
     Assert.Equal(2, result.ChangedLines);
@@ -244,7 +244,7 @@ public sealed class GitRepositoryTests
     var (git, _) = await TestServices.CreateAsync(vault, Ct);
     File.WriteAllText(Path.Combine(vault.Root, "note.md"), "one\ntwo\nthree\n");
 
-    var result = await git.TryAutoCheckpointAsync(Ct);
+    var result = await git.TryAutoCheckpointAsync(cancellationToken: Ct);
 
     Assert.True(result.Committed);
     Assert.NotNull(result.Commit);

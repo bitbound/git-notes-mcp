@@ -333,7 +333,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     }
   }
 
-  public async Task<CheckpointResult> TryAutoCheckpointAsync(CancellationToken cancellationToken = default)
+  public async Task<CheckpointResult> TryAutoCheckpointAsync(bool force = false, CancellationToken cancellationToken = default)
   {
     if (!options.AutoCommit)
     {
@@ -344,7 +344,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
     try
     {
       int? changedLines = null;
-      if (options.AutoCommitThreshold > 0)
+      if (!force && options.AutoCommitThreshold > 0)
       {
         changedLines = await CountChangedLinesAsync(cancellationToken);
         if (changedLines < options.AutoCommitThreshold)

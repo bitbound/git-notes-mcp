@@ -38,7 +38,7 @@ public sealed class CheckpointScheduler(
 
       if (options.AutoFlushSeconds == 0 || WindowElapsed())
       {
-        return await RunFlushAsync(cancellationToken);
+        return await RunFlushAsync(force: false, cancellationToken);
       }
 
       _pending = true;
@@ -50,12 +50,15 @@ public sealed class CheckpointScheduler(
     }
   }
 
-  public async Task<CheckpointResult> FlushAsync(CancellationToken cancellationToken)
+  public Task<CheckpointResult> FlushAsync(CancellationToken cancellationToken) =>
+    FlushAsync(force: false, cancellationToken);
+
+  public async Task<CheckpointResult> FlushAsync(bool force, CancellationToken cancellationToken)
   {
     await _gate.WaitAsync(cancellationToken);
     try
     {
-      return options.AutoCommit ? await RunFlushAsync(cancellationToken) : CheckpointResult.None;
+      return options.AutoCommit ? await RunFlushAsync(force, cancellationToken) : CheckpointResult.None;
     }
     finally
     {
@@ -128,7 +131,7 @@ public sealed class CheckpointScheduler(
       try
       {
         using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await FlushAsync(shutdown.Token);
+        await FlushAsync(force: true, shutdown.Token);
       }
       catch (Exception ex)
       {
@@ -137,14 +140,14 @@ public sealed class CheckpointScheduler(
     }
   }
 
-  private async Task<CheckpointResult> RunFlushAsync(CancellationToken cancellationToken)
+  private async Task<CheckpointResult> RunFlushAsync(bool force, CancellationToken cancellationToken)
   {
     CheckpointResult result;
     try
     {
       await using (await vaultLock.AcquireAsync(cancellationToken))
       {
-        result = await git.TryAutoCheckpointAsync(cancellationToken);
+        result = await git.TryAutoCheckpointAsync(force, cancellationToken);
       }
     }
     catch (McpException ex)
