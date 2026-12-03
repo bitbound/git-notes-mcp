@@ -1,5 +1,6 @@
 using Bitbound.GitNotesMcp.Configuration;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 
 namespace Bitbound.GitNotesMcp.Git;
 
@@ -10,6 +11,7 @@ namespace Bitbound.GitNotesMcp.Git;
 public sealed class VaultSyncService(
   NotesOptions options,
   GitRepository git,
+  VaultLock vaultLock,
   ILogger<VaultSyncService> logger,
   TimeProvider? timeProvider = null)
 {
@@ -46,7 +48,18 @@ public sealed class VaultSyncService(
       }
 
       _lastSyncUtc = _clock.GetUtcNow();
-      return await git.SyncAsync(cancellationToken);
+      try
+      {
+        await using (await vaultLock.AcquireAsync(cancellationToken))
+        {
+          return await git.SyncAsync(cancellationToken);
+        }
+      }
+      catch (McpException ex)
+      {
+        logger.LogWarning(ex, "The pre-read sync could not take the vault lock. Serving the local copy.");
+        return VaultSyncState.FetchFailed;
+      }
     }
     catch (GitCommandException ex)
     {

@@ -191,7 +191,7 @@ public sealed class NoteStoreTests
   {
     using var vault = new TempVault(autoCommit: true, threshold: 1);
     var (git, store) = await TestServices.CreateAsync(vault, Ct);
-    var service = new NoteService(store, git);
+    var service = TestServices.Notes(vault.Options, store, git);
 
     var result = await service.CreateAsync("note.md", "one\n", overwrite: false, Ct);
 

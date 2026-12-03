@@ -1,8 +1,9 @@
 using Bitbound.GitNotesMcp.Git;
+using ModelContextProtocol;
 
 namespace Bitbound.GitNotesMcp.Notes;
 
-public sealed class NoteService(NoteStore store, GitRepository git)
+public sealed class NoteService(NoteStore store, CheckpointScheduler scheduler, VaultLock vaultLock)
 {
   private readonly SemaphoreSlim _mutationLock = new(1, 1);
 
@@ -45,14 +46,38 @@ public sealed class NoteService(NoteStore store, GitRepository git)
     CancellationToken cancellationToken) =>
     MutateAsync(() => store.SetInstructions(content), cancellationToken);
 
-  private async Task<MutationResult<T>> MutateAsync<T>(Func<T> action, CancellationToken cancellationToken)
+  internal async Task<MutationResult<T>> MutateAsync<T>(Func<T> action, CancellationToken cancellationToken)
   {
     await _mutationLock.WaitAsync(cancellationToken);
     try
     {
-      var value = action();
-      var checkpoint = await git.TryAutoCheckpointAsync(cancellationToken);
-      return new MutationResult<T>(value, checkpoint);
+      IAsyncDisposable? vaultHandle = null;
+      string? lockError = null;
+      try
+      {
+        vaultHandle = await vaultLock.AcquireAsync(cancellationToken);
+      }
+      catch (McpException ex)
+      {
+        // File durability outranks git serialization, so a busy lock still lets the write land.
+        lockError = ex.Message;
+      }
+
+      try
+      {
+        var value = action();
+        var checkpoint = lockError is not null
+          ? new CheckpointResult(true, false, false, null, lockError, null)
+          : await scheduler.CheckpointAsync(cancellationToken);
+        return new MutationResult<T>(value, checkpoint);
+      }
+      finally
+      {
+        if (vaultHandle is not null)
+        {
+          await vaultHandle.DisposeAsync();
+        }
+      }
     }
     finally
     {

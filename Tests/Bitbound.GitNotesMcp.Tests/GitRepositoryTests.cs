@@ -350,7 +350,7 @@ public sealed class GitRepositoryTests
   {
     using var vault = new TempVault(autoCommit: true, threshold: 0, autoPush: true);
     var (git, store) = await TestServices.CreateAsync(vault, Ct);
-    var service = new NoteService(store, git);
+    var service = TestServices.Notes(vault.Options, store, git);
     var clone = await DivergeAgainstRemoteAsync(vault, git, "remote-conflict\n", Ct);
 
     try

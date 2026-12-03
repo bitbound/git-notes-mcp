@@ -28,6 +28,9 @@ builder.Logging.SetMinimumLevel(options.LogLevel);
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<GitCommandRunner>();
 builder.Services.AddSingleton<GitRepository>();
+builder.Services.AddSingleton<VaultLock>();
+builder.Services.AddSingleton<CheckpointScheduler>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<CheckpointScheduler>());
 builder.Services.AddSingleton<VaultSyncService>();
 builder.Services.AddSingleton<NotePathResolver>();
 builder.Services.AddSingleton<NoteStore>();
@@ -55,7 +58,11 @@ try
   await git.InitializeAsync();
   if (options.SyncOnStart)
   {
-    await git.SyncAsync();
+    var vaultLock = host.Services.GetRequiredService<VaultLock>();
+    await using (await vaultLock.AcquireAsync())
+    {
+      await git.SyncAsync();
+    }
   }
 }
 catch (Exception ex)

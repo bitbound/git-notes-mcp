@@ -1,0 +1,167 @@
+using Bitbound.GitNotesMcp.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
+
+namespace Bitbound.GitNotesMcp.Git;
+
+/// <summary>
+/// Coalesces bursts of automatic checkpoints behind a time window so N writes produce one commit and push.
+/// A timer flushes trailing writes, and shutdown makes one bounded best-effort flush.
+/// </summary>
+public sealed class CheckpointScheduler(
+  GitRepository git,
+  VaultLock vaultLock,
+  NotesOptions options,
+  ILogger<CheckpointScheduler> logger,
+  TimeProvider? timeProvider = null) : BackgroundService
+{
+  private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+  private readonly SemaphoreSlim _gate = new(1, 1);
+
+  private volatile string? _lastCheckpointError;
+  private DateTimeOffset _lastFlushUtc = DateTimeOffset.MinValue;
+  private volatile bool _pending;
+
+  public bool HasPending => _pending;
+  public string? LastCheckpointError => _lastCheckpointError;
+
+  public async Task<CheckpointResult> CheckpointAsync(CancellationToken cancellationToken)
+  {
+    await _gate.WaitAsync(cancellationToken);
+    try
+    {
+      if (!options.AutoCommit)
+      {
+        return CheckpointResult.None;
+      }
+
+      if (options.AutoFlushSeconds == 0 || WindowElapsed())
+      {
+        return await RunFlushAsync(cancellationToken);
+      }
+
+      _pending = true;
+      return CheckpointResult.DeferredCheckpoint(null);
+    }
+    finally
+    {
+      _gate.Release();
+    }
+  }
+
+  public async Task<CheckpointResult> FlushAsync(CancellationToken cancellationToken)
+  {
+    await _gate.WaitAsync(cancellationToken);
+    try
+    {
+      return options.AutoCommit ? await RunFlushAsync(cancellationToken) : CheckpointResult.None;
+    }
+    finally
+    {
+      _gate.Release();
+    }
+  }
+
+  /// <summary>
+  /// Keeps the flush clock coherent when an explicit git tool commits outside the scheduler.
+  /// </summary>
+  public async Task RecordFlushAsync(CancellationToken cancellationToken)
+  {
+    await _gate.WaitAsync(cancellationToken);
+    try
+    {
+      _lastFlushUtc = _clock.GetUtcNow();
+      _pending = false;
+    }
+    finally
+    {
+      _gate.Release();
+    }
+  }
+
+  internal async Task TickAsync(CancellationToken cancellationToken)
+  {
+    if (!_pending || !WindowElapsed())
+    {
+      return;
+    }
+
+    // Skip rather than block so a mutation already holding the lock can never deadlock the timer.
+    if (!await vaultLock.TryAcquireAsync(cancellationToken))
+    {
+      return;
+    }
+
+    try
+    {
+      await FlushAsync(cancellationToken);
+    }
+    finally
+    {
+      await vaultLock.ReleaseAsync();
+    }
+  }
+
+  protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+  {
+    if (!options.AutoCommit || options.AutoFlushSeconds == 0)
+    {
+      return;
+    }
+
+    var interval = TimeSpan.FromSeconds(Math.Clamp(options.AutoFlushSeconds / 4, 1, 5));
+    using var timer = new PeriodicTimer(interval);
+    try
+    {
+      while (await timer.WaitForNextTickAsync(stoppingToken))
+      {
+        await TickAsync(stoppingToken);
+      }
+    }
+    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+    {
+    }
+
+    if (_pending)
+    {
+      try
+      {
+        using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await FlushAsync(shutdown.Token);
+      }
+      catch (Exception ex)
+      {
+        logger.LogWarning(ex, "The shutdown flush failed. Pending writes stay on disk for the next checkpoint.");
+      }
+    }
+  }
+
+  private async Task<CheckpointResult> RunFlushAsync(CancellationToken cancellationToken)
+  {
+    CheckpointResult result;
+    try
+    {
+      await using (await vaultLock.AcquireAsync(cancellationToken))
+      {
+        result = await git.TryAutoCheckpointAsync(cancellationToken);
+      }
+    }
+    catch (McpException ex)
+    {
+      result = new CheckpointResult(true, false, false, null, ex.Message, null);
+    }
+
+    _lastFlushUtc = _clock.GetUtcNow();
+    _pending = false;
+    if (result.Attempted)
+    {
+      _lastCheckpointError = result.Error;
+    }
+
+    return result;
+  }
+
+  private bool WindowElapsed() =>
+    _clock.GetUtcNow() - _lastFlushUtc >= TimeSpan.FromSeconds(options.AutoFlushSeconds);
+}

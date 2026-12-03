@@ -22,7 +22,7 @@ public sealed class VaultSyncServiceTests
     try
     {
       var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 28, 12, 0, 0, TimeSpan.Zero));
-      var sync = new VaultSyncService(vault.Options, git, NullLogger<VaultSyncService>.Instance, clock);
+      var sync = new VaultSyncService(vault.Options, git, TestServices.Lock(vault.Options), NullLogger<VaultSyncService>.Instance, clock);
 
       WriteAndPush(clone, "b.md", "b");
       await sync.SyncBeforeReadAsync(Ct);
@@ -57,7 +57,7 @@ public sealed class VaultSyncServiceTests
     try
     {
       WriteAndPush(clone, "b.md", "b");
-      var sync = new VaultSyncService(options, git, NullLogger<VaultSyncService>.Instance);
+      var sync = new VaultSyncService(options, git, TestServices.Lock(options), NullLogger<VaultSyncService>.Instance);
 
       await sync.SyncBeforeReadAsync(Ct);
       Assert.False(File.Exists(Path.Combine(vault.Root, "b.md")));

@@ -26,6 +26,8 @@ public sealed record NotesOptions
 
   public bool AutoPush { get; init; }
 
+  public int AutoFlushSeconds { get; init; } = 30;
+
   public bool AllowRemoteMismatch { get; init; }
 
   public bool SyncOnStart { get; init; } = true;
@@ -71,6 +73,7 @@ public sealed record NotesOptions
       AutoCommitMessage = GetString(get, "GIT_NOTES_AUTO_COMMIT_MESSAGE", "Automatic checkpoint."),
       AutoCommitThreshold = GetInt(get, "GIT_NOTES_AUTO_COMMIT_THRESHOLD", 100, 0, 100_000),
       AutoPush = autoPush,
+      AutoFlushSeconds = GetInt(get, "GIT_NOTES_AUTO_FLUSH_SECONDS", 30, 0, 3600),
       AllowRemoteMismatch = GetBool(get, "GIT_NOTES_ALLOW_REMOTE_MISMATCH", false),
       SyncOnStart = GetBool(get, "GIT_NOTES_SYNC_ON_START", true),
       SyncBeforeRead = GetBool(get, "GIT_NOTES_SYNC_BEFORE_READ", true),

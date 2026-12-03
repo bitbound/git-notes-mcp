@@ -27,7 +27,8 @@ public sealed record RepositoryStatus(
   int Ahead,
   int Behind,
   int ChangedLines,
-  VaultSyncState? SyncState);
+  VaultSyncState? SyncState,
+  string? LastCheckpointError = null);
 
 public sealed record PushResult(string Remote, string Branch, int Ahead, int Behind, bool Pushed, string? CheckpointCommit);
 
@@ -39,7 +40,11 @@ public sealed record CheckpointResult(
   bool Pushed,
   string? Commit,
   string? Error,
-  int? ChangedLines)
+  int? ChangedLines,
+  bool Deferred = false)
 {
   public static CheckpointResult None { get; } = new(false, false, false, null, null, null);
+
+  public static CheckpointResult DeferredCheckpoint(int? changedLines) =>
+    new(true, false, false, null, null, changedLines, Deferred: true);
 }

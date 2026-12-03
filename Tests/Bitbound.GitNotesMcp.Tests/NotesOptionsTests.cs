@@ -111,6 +111,43 @@ public sealed class NotesOptionsTests
     Assert.Contains("GIT_NOTES_ZVEC_ENABLED", error.Message);
   }
 
+  [Fact]
+  public void From_WhenAutoFlushUnset_DefaultsTo30()
+  {
+    Assert.Equal(30, ParseFlush(null).AutoFlushSeconds);
+  }
+
+  [Fact]
+  public void From_WhenAutoFlushSet_UsesThatValue()
+  {
+    Assert.Equal(10, ParseFlush("10").AutoFlushSeconds);
+  }
+
+  [Fact]
+  public void From_WhenAutoFlushZero_DisablesDeferral()
+  {
+    Assert.Equal(0, ParseFlush("0").AutoFlushSeconds);
+  }
+
+  [Theory]
+  [InlineData("-1")]
+  [InlineData("3601")]
+  [InlineData("many")]
+  public void From_WhenAutoFlushOutOfRange_Throws(string value)
+  {
+    var error = Assert.Throws<NotesConfigurationException>(() => ParseFlush(value));
+    Assert.Contains("GIT_NOTES_AUTO_FLUSH_SECONDS", error.Message);
+  }
+
+  private static NotesOptions ParseFlush(string? value) =>
+    NotesOptions.From(name => name switch
+    {
+      "GIT_NOTES_VAULT_PATH" => Path.Combine(Path.GetTempPath(), "notes"),
+      "GIT_NOTES_REMOTE_URL" => "https://example.com/notes.git",
+      "GIT_NOTES_AUTO_FLUSH_SECONDS" => value,
+      _ => null
+    });
+
   private static NotesOptions ParseZvec(string? enabled, string? command) =>
     NotesOptions.From(name => name switch
     {

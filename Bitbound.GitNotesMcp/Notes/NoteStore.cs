@@ -82,6 +82,8 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
     return new NoteEditResult(Relative(full), occurrences, ComputeHash(updated));
   }
 
+  public bool Exists(string path) => File.Exists(resolver.Resolve(path));
+
   public VaultInstructionsContent GetInstructions()
   {
     var full = resolver.Resolve(VaultInstructions.RelativePath, mustExist: false);
@@ -300,7 +302,6 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
     WriteAtomic(full, content);
     return new VaultInstructionsContent(VaultInstructions.RelativePath, true, content, ComputeHash(content), bytes);
   }
-
 
   private static string ComputeHash(string content) =>
     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
