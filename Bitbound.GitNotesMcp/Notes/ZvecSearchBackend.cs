@@ -22,7 +22,6 @@ public sealed class ZvecSearchBackend(
   private readonly SemaphoreSlim _gate = new(1, 1);
 
   private McpClient? _client;
-  private bool _indexAttempted;
   private string? _resolvedCommand;
   private volatile string? _unavailableReason;
 
@@ -156,13 +155,6 @@ public sealed class ZvecSearchBackend(
 
   private async Task EnsureIndexedAsync(CancellationToken cancellationToken)
   {
-    if (_indexAttempted)
-    {
-      return;
-    }
-
-    _indexAttempted = true;
-
     var target = ResolveCommand();
 
     using var process = new Process { StartInfo = CreateIndexStartInfo(target, resolver.Root) };
@@ -191,18 +183,26 @@ public sealed class ZvecSearchBackend(
     {
       TryKill(process);
       cancellationToken.ThrowIfCancellationRequested();
-      throw new McpException($"'{target} index' timed out after {IndexTimeout.TotalMinutes:0} minutes.");
+      throw new McpException($"'{target} --index' timed out after {IndexTimeout.TotalMinutes:0} minutes.");
     }
 
     var error = (await standardError).Trim();
     var output = (await standardOutput).Trim();
     var detail = error.Length > 0 ? error : output;
-    logger.LogDebug("zvec-grep index exited with {ExitCode}: {Detail}", process.ExitCode, detail);
 
     if (process.ExitCode != 0)
     {
-      throw new McpException($"'{target} index' failed with exit code {process.ExitCode}. {detail}");
+      logger.LogWarning(
+        "'{Command} --index' exited with {ExitCode}. {StandardError}",
+        target,
+        process.ExitCode,
+        error);
+      throw new McpException(
+        $"'{target} --index' failed with exit code {process.ExitCode}. "
+        + (detail.Length > 0 ? detail : "The command wrote nothing to stderr or stdout."));
     }
+
+    logger.LogDebug("'{Command} --index' exited with {ExitCode}. {Detail}", target, process.ExitCode, detail);
   }
 
   private async Task<McpClient> GetClientAsync(CancellationToken cancellationToken)
@@ -241,7 +241,7 @@ public sealed class ZvecSearchBackend(
       }
       catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
       {
-        throw new McpException($"Timed out starting '{target} server --stdio'.");
+        throw new McpException($"Timed out starting '{target} --server --stdio'.");
       }
 
       logger.LogInformation("Started zvec-grep from {Command}.", target);

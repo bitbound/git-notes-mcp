@@ -64,7 +64,7 @@ Write tools are not registered when `GIT_NOTES_READ_ONLY=true`.
 
 Natural-language search uses [zvec-grep](https://github.com/zvec-ai/zvec-grep) whenever it can. At startup the server resolves `GIT_NOTES_ZVEC_COMMAND` on PATH, builds the index itself with `zg --index <vault>`, and starts `zg --server --stdio` as a child that lives until the server exits, so a fresh vault needs no setup. Indexing uses the default local embedding model, which zvec-grep downloads to `~/.zvec-grep/models` on first use, and zvec-grep refreshes an existing index in the background as you search. Nothing leaves the machine, and no endpoint or token is involved.
 
-Warm-up runs in the background, so it never delays the first tool call. When the command does not resolve, `auto` records the reason and every later search uses the built-in keyword search and reports it in `fallbackReason`. Set `GIT_NOTES_ZVEC_ENABLED=false` to skip the child process, the index, and the model download entirely, or `true` to retry zvec-grep on every search instead of settling for keyword matching. Regex and case-sensitive searches always use keyword search.
+Warm-up runs in the background, so it never delays the first tool call. When the command does not resolve, `auto` records the reason and every later search uses the built-in keyword search and reports it in `fallbackReason`. A failed index attempt is retried on the next search. Set `GIT_NOTES_ZVEC_ENABLED=false` to skip the child process, the index, and the model download entirely, or `true` to retry zvec-grep on every search instead of settling for keyword matching. Regex and case-sensitive searches always use keyword search.
 
 ## Build and test
 

@@ -57,4 +57,62 @@ public sealed class NoteSearchServiceTests
     Assert.NotNull(result.Matches);
     Assert.Single(result.Matches.Matches);
   }
+
+  [Fact]
+  public async Task Index_uses_the_management_flag_and_repeats_after_a_failure()
+  {
+    using var vault = new TempVault();
+    var (_, store) = await TestServices.CreateAsync(vault, Ct);
+    store.Create("a.md", "alpha\n", overwrite: false);
+
+    var log = Path.Combine(Path.GetTempPath(), $"fake-zvec-{Guid.NewGuid():N}.log");
+    var command = CreateFakeZvec(log);
+    try
+    {
+      var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = command };
+      var search = TestServices.Search(options, TestServices.Store(options));
+
+      var first = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
+      var second = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
+
+      Assert.Equal("keyword", first.Backend);
+      Assert.NotNull(first.FallbackReason);
+      Assert.Contains("exit code 7", first.FallbackReason);
+      Assert.Contains("fake index failure", first.FallbackReason);
+      Assert.Equal("keyword", second.Backend);
+
+      var invocations = File.ReadAllLines(log);
+      Assert.Equal(2, invocations.Length);
+      Assert.StartsWith("--index ", invocations[0]);
+    }
+    finally
+    {
+      File.Delete(command);
+      File.Delete(log);
+    }
+  }
+
+  private static string CreateFakeZvec(string logPath)
+  {
+    var path = Path.Combine(Path.GetTempPath(), $"fake-zvec-{Guid.NewGuid():N}{(OperatingSystem.IsWindows() ? ".cmd" : ".sh")}");
+
+    if (OperatingSystem.IsWindows())
+    {
+      File.WriteAllText(path, $"""
+        @echo %* >> "{logPath}"
+        @echo fake index failure 1>&2
+        @exit /b 7
+        """);
+      return path;
+    }
+
+    File.WriteAllText(path, $"""
+      #!/bin/sh
+      echo "$@" >> "{logPath}"
+      echo fake index failure >&2
+      exit 7
+      """);
+    File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    return path;
+  }
 }
