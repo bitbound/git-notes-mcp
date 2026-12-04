@@ -41,6 +41,17 @@ public sealed class ZvecSearchBackendTests
     Assert.Null(backend.UnavailableReason);
   }
 
+  [Fact]
+  public void CreateIndexStartInfo_AlwaysIncludesHiddenFlagWithRootLast()
+  {
+    var root = Path.GetTempPath();
+
+    var startInfo = ZvecSearchBackend.CreateIndexStartInfo("zg.cmd", root);
+
+    Assert.Contains("--hidden=true", startInfo.ArgumentList);
+    Assert.Equal(root, startInfo.ArgumentList[^1]);
+  }
+
   private static ZvecSearchBackend Create(ZvecSearchMode mode)
   {
     var options = NotesOptions.From(name => name switch

@@ -103,7 +103,7 @@ public sealed class ZvecSearchBackend(
     }
   }
 
-  private static ProcessStartInfo CreateIndexStartInfo(string target, string root)
+  internal static ProcessStartInfo CreateIndexStartInfo(string target, string root)
   {
     var startInfo = new ProcessStartInfo
     {
@@ -131,6 +131,7 @@ public sealed class ZvecSearchBackend(
     }
 
     startInfo.ArgumentList.Add("--index");
+    startInfo.ArgumentList.Add("--hidden=true");
     startInfo.ArgumentList.Add(root);
     return startInfo;
   }
