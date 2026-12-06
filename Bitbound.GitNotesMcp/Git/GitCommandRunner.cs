@@ -40,6 +40,7 @@ public sealed class GitCommandRunner(Configuration.NotesOptions options)
     }
 
     SanitizeEnvironment(startInfo.Environment);
+    ApplyConfiguredSshCommand(options.VaultPath, startInfo.Environment);
 
     using var process = new Process { StartInfo = startInfo };
     try
@@ -84,6 +85,20 @@ public sealed class GitCommandRunner(Configuration.NotesOptions options)
     return new GitResult(process.ExitCode, output, error);
   }
 
+  // Returns the GIT_SSH_COMMAND value to use, or null to keep the sanitized default.
+  internal static string? ResolveSshCommand(string? configuredSshCommand)
+  {
+    if (string.IsNullOrWhiteSpace(configuredSshCommand))
+    {
+      return null;
+    }
+
+    var command = configuredSshCommand.Trim();
+    return command.Contains("-oBatchMode", StringComparison.OrdinalIgnoreCase)
+      ? command
+      : $"{command} -oBatchMode=yes";
+  }
+
   /// <summary>
   /// MCP hosts launch servers with their own git environment (a bundled GIT_EXEC_PATH, injected
   /// credential helpers, askpass shims). Mixed with a different git on PATH, children can hang or
@@ -117,6 +132,40 @@ public sealed class GitCommandRunner(Configuration.NotesOptions options)
   private static string Describe(IReadOnlyList<string> arguments) =>
     string.Join(' ', arguments.Select(argument => argument.Contains(' ') ? $"\"{argument}\"" : argument));
 
+  private static string? ReadConfiguredSsh(string vaultPath, IDictionary<string, string?> environment)
+  {
+    var startInfo = new ProcessStartInfo("git")
+    {
+      WorkingDirectory = vaultPath,
+      RedirectStandardInput = true,
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      UseShellExecute = false,
+      StandardOutputEncoding = Encoding.UTF8,
+      StandardErrorEncoding = Encoding.UTF8
+    };
+
+    startInfo.ArgumentList.Add("--no-pager");
+    startInfo.ArgumentList.Add("config");
+    startInfo.ArgumentList.Add("--get");
+    startInfo.ArgumentList.Add("core.sshCommand");
+
+    // A fresh ProcessStartInfo re-inherits the host env; clear it so only the sanitized set reaches this read.
+    startInfo.Environment.Clear();
+    foreach (var pair in environment)
+    {
+      startInfo.Environment[pair.Key] = pair.Value;
+    }
+
+    using var process = new Process { StartInfo = startInfo };
+    process.Start();
+    process.StandardInput.Close();
+    var output = process.StandardOutput.ReadToEnd();
+    process.StandardError.ReadToEnd();
+    process.WaitForExit();
+    return process.ExitCode == 0 ? output.Trim() : null;
+  }
+
   private static void TryKill(Process process)
   {
     try
@@ -128,6 +177,27 @@ public sealed class GitCommandRunner(Configuration.NotesOptions options)
     }
     catch (InvalidOperationException)
     {
+    }
+  }
+
+  // Appends BatchMode so a passphrase prompt can never block a headless git child.
+  private void ApplyConfiguredSshCommand(string vaultPath, IDictionary<string, string?> environment)
+  {
+    string? configured;
+
+    try
+    {
+      configured = ReadConfiguredSsh(vaultPath, environment);
+    }
+    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+    {
+      return;
+    }
+
+    var resolved = ResolveSshCommand(configured);
+    if (resolved is not null)
+    {
+      environment["GIT_SSH_COMMAND"] = resolved;
     }
   }
 }

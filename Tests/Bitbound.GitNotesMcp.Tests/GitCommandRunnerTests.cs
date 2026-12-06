@@ -20,6 +20,25 @@ public sealed class GitCommandRunnerTests
   }
 
   [Fact]
+  public void ResolveSshCommand_WhenACommandIsConfigured_AppendsBatchMode()
+  {
+    Assert.Equal("custom-ssh.exe -oBatchMode=yes", GitCommandRunner.ResolveSshCommand("custom-ssh.exe"));
+  }
+
+  [Fact]
+  public void ResolveSshCommand_WhenTheCommandAlreadySetsBatchMode_LeavesItAlone()
+  {
+    Assert.Equal("ssh -oBatchMode=no", GitCommandRunner.ResolveSshCommand("ssh -oBatchMode=no"));
+  }
+
+  [Fact]
+  public void ResolveSshCommand_WhenNothingIsConfigured_KeepsTheSanitizedDefault()
+  {
+    Assert.Null(GitCommandRunner.ResolveSshCommand(null));
+    Assert.Null(GitCommandRunner.ResolveSshCommand("   "));
+  }
+
+  [Fact]
   public void Children_get_a_clean_controlled_git_environment()
   {
     var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
