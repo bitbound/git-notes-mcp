@@ -40,6 +40,7 @@ public sealed class GitCommandRunner(Configuration.NotesOptions options)
     }
 
     SanitizeEnvironment(startInfo.Environment);
+    ApplyConfiguredSshCommand(options.VaultPath, startInfo.Environment);
 
     using var process = new Process { StartInfo = startInfo };
     try
@@ -114,8 +115,79 @@ public sealed class GitCommandRunner(Configuration.NotesOptions options)
     environment["LC_ALL"] = "C";
   }
 
+  // GIT_SSH_COMMAND is a bare "ssh", which git runs through its bundled sh. That resolves to the
+  // git-bundled ssh, which cannot query the Windows OpenSSH agent service, so a key the user
+  // unlocked through it never reaches git and pushes fail with "Permission denied (publickey)".
+  // Honor the user's core.sshCommand instead, appending BatchMode so a passphrase never blocks on
+  // a prompt. Falls back to the sanitized default when no custom ssh command is configured.
+  private void ApplyConfiguredSshCommand(string vaultPath, IDictionary<string, string?> environment)
+  {
+    string? configured;
+
+    try
+    {
+      configured = ReadConfiguredSsh(vaultPath, environment);
+    }
+    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+    {
+      return;
+    }
+
+    var resolved = ResolveSshCommand(configured);
+    if (resolved is not null)
+    {
+      environment["GIT_SSH_COMMAND"] = resolved;
+    }
+  }
+
+  // Returns the GIT_SSH_COMMAND value to use, or null to keep the sanitized default.
+  internal static string? ResolveSshCommand(string? configuredSshCommand)
+  {
+    if (string.IsNullOrWhiteSpace(configuredSshCommand))
+    {
+      return null;
+    }
+
+    var command = configuredSshCommand.Trim();
+    return command.Contains("-oBatchMode", StringComparison.OrdinalIgnoreCase)
+      ? command
+      : $"{command} -oBatchMode=yes";
+  }
+
   private static string Describe(IReadOnlyList<string> arguments) =>
     string.Join(' ', arguments.Select(argument => argument.Contains(' ') ? $"\"{argument}\"" : argument));
+
+  private static string? ReadConfiguredSsh(string vaultPath, IDictionary<string, string?> environment)
+  {
+    var startInfo = new ProcessStartInfo("git")
+    {
+      WorkingDirectory = vaultPath,
+      RedirectStandardInput = true,
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      UseShellExecute = false,
+      StandardOutputEncoding = Encoding.UTF8,
+      StandardErrorEncoding = Encoding.UTF8
+    };
+
+    startInfo.ArgumentList.Add("--no-pager");
+    startInfo.ArgumentList.Add("config");
+    startInfo.ArgumentList.Add("--get");
+    startInfo.ArgumentList.Add("core.sshCommand");
+
+    foreach (var pair in environment)
+    {
+      startInfo.Environment[pair.Key] = pair.Value;
+    }
+
+    using var process = new Process { StartInfo = startInfo };
+    process.Start();
+    process.StandardInput.Close();
+    var output = process.StandardOutput.ReadToEnd();
+    process.StandardError.ReadToEnd();
+    process.WaitForExit();
+    return process.ExitCode == 0 ? output.Trim() : null;
+  }
 
   private static void TryKill(Process process)
   {
