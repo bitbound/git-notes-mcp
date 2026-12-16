@@ -14,17 +14,31 @@ internal static class ToolJson
   public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Options);
 
   /// <summary>
-  /// Wraps the payload in a warning only when the vault is stuck, so a healthy read keeps its usual shape.
+  /// Wraps the payload in a warning only when the vault is stuck or a checkpoint failed, so a healthy read keeps its usual shape.
   /// </summary>
-  public static string Serialize<T>(T value, VaultSyncState? syncState) =>
+  public static string Serialize<T>(T value, VaultSyncState? syncState, string? checkpointError = null) =>
     syncState switch
     {
-      VaultSyncState.Diverged => JsonSerializer.Serialize(
-        new { result = value, syncState = syncState.Value, warning = "The vault has diverged from its remote. This content is stale and nothing can be pushed until git merge is run in the vault." },
-        Options),
-      VaultSyncState.FetchFailed => JsonSerializer.Serialize(
-        new { result = value, syncState = syncState.Value, warning = "The remote could not be reached, so this content may be stale." },
-        Options),
-      _ => JsonSerializer.Serialize(value, Options)
+      VaultSyncState.Diverged => Wrap(
+        value,
+        syncState.Value,
+        checkpointError,
+        "The vault has diverged from its remote. This content is stale and nothing can be pushed until git merge is run in the vault."),
+      VaultSyncState.DirtyLocal => Wrap(
+        value,
+        syncState.Value,
+        checkpointError,
+        "Uncommitted notes in the vault block the fast-forward from its remote. This content is stale. Commit or stash the local changes so reads can catch up."),
+      VaultSyncState.FetchFailed => Wrap(
+        value,
+        syncState.Value,
+        checkpointError,
+        "The remote could not be reached, so this content may be stale."),
+      _ => checkpointError is null
+        ? JsonSerializer.Serialize(value, Options)
+        : Wrap(value, syncState, checkpointError, null)
     };
+
+  private static string Wrap<T>(T value, VaultSyncState? syncState, string? checkpointError, string? warning) =>
+    JsonSerializer.Serialize(new { result = value, syncState, checkpointError, warning }, Options);
 }

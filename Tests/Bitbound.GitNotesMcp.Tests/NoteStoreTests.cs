@@ -143,6 +143,60 @@ public sealed class NoteStoreTests
   }
 
   [Fact]
+  public async Task Search_with_an_offset_pages_and_reports_more_hits()
+  {
+    using var vault = new TempVault();
+    var (_, store) = await TestServices.CreateAsync(vault, Ct);
+    store.Create("hits.md", "hit one\nhit two\nhit three\n", overwrite: false);
+
+    var first = store.Search("hit", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 1, offset: 0);
+    Assert.Equal(1, first.Matches[0].Line);
+    Assert.True(first.Truncated);
+
+    var second = store.Search("hit", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 1, offset: 1);
+    Assert.Equal(2, second.Matches[0].Line);
+    Assert.True(second.Truncated);
+
+    var last = store.Search("hit", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 1, offset: 2);
+    Assert.Equal(3, last.Matches[0].Line);
+    Assert.False(last.Truncated);
+  }
+
+  [Fact]
+  public async Task Search_without_text_returns_locations_and_hash_only()
+  {
+    using var vault = new TempVault();
+    var (_, store) = await TestServices.CreateAsync(vault, Ct);
+    store.Create("shape.md", "# Search\n\nalpha beta\n", overwrite: false);
+
+    var result = store.Search("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 2, limit: 10, offset: 0, includeText: false);
+
+    var hit = Assert.Single(result.Matches);
+    Assert.Equal(3, hit.Line);
+    Assert.Equal(1, hit.Column);
+    Assert.Equal(string.Empty, hit.Match);
+    Assert.Empty(hit.ContextBefore);
+    Assert.Empty(hit.ContextAfter);
+    Assert.Equal(store.Read("shape.md", heading: null, offset: null, limit: null).Hash, hit.Hash);
+  }
+
+  [Fact]
+  public async Task Read_without_a_limit_stops_at_the_default_window()
+  {
+    using var vault = new TempVault();
+    var options = vault.Options with { MaxReadLines = 5 };
+    var store = TestServices.Store(options);
+    store.Create("long.md", string.Join('\n', Enumerable.Range(1, 20).Select(n => $"line {n}")) + "\n", overwrite: false);
+
+    var read = store.Read("long.md", heading: null, offset: null, limit: null);
+    Assert.Equal(5, read.EndLine);
+    Assert.DoesNotContain("line 6", read.Content);
+
+    var explicitRead = store.Read("long.md", heading: null, offset: null, limit: 10);
+    Assert.Equal(10, explicitRead.EndLine);
+  }
+
+  [Fact]
   public async Task List_skips_the_git_directory()
   {
     using var vault = new TempVault();

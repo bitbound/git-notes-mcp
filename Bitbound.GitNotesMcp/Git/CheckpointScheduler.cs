@@ -7,7 +7,7 @@ namespace Bitbound.GitNotesMcp.Git;
 
 /// <summary>
 /// Coalesces bursts of automatic checkpoints behind a time window so N writes produce one commit and push.
-/// A timer flushes trailing writes, and shutdown makes one bounded best-effort flush.
+/// A timer flushes trailing writes and retries a push that failed, and shutdown makes one bounded best-effort flush.
 /// </summary>
 public sealed class CheckpointScheduler(
   GitRepository git,
@@ -21,6 +21,7 @@ public sealed class CheckpointScheduler(
 
   private volatile string? _lastCheckpointError;
   private DateTimeOffset _lastFlushUtc = DateTimeOffset.MinValue;
+  private DateTimeOffset _nextRetryUtc = DateTimeOffset.MinValue;
   private volatile bool _pending;
 
   public bool HasPending => _pending;
@@ -85,7 +86,8 @@ public sealed class CheckpointScheduler(
 
   internal async Task TickAsync(CancellationToken cancellationToken)
   {
-    if (!_pending || !WindowElapsed())
+    var pushRetry = !_pending && PushRetryDue();
+    if (!pushRetry && (!_pending || !WindowElapsed()))
     {
       return;
     }
@@ -98,7 +100,14 @@ public sealed class CheckpointScheduler(
 
     try
     {
-      await FlushAsync(cancellationToken);
+      if (pushRetry)
+      {
+        await RunPushRetryAsync(cancellationToken);
+      }
+      else
+      {
+        await FlushAsync(cancellationToken);
+      }
     }
     finally
     {
@@ -108,7 +117,7 @@ public sealed class CheckpointScheduler(
 
   protected override async Task ExecuteAsync(CancellationToken stoppingToken)
   {
-    if (!options.AutoCommit || options.AutoFlushSeconds == 0)
+    if ((!options.AutoCommit || options.AutoFlushSeconds == 0) && !options.AutoPush)
     {
       return;
     }
@@ -140,6 +149,9 @@ public sealed class CheckpointScheduler(
     }
   }
 
+  private bool PushRetryDue() =>
+    options.AutoPush && _lastCheckpointError is not null && _clock.GetUtcNow() >= _nextRetryUtc;
+
   private async Task<CheckpointResult> RunFlushAsync(bool force, CancellationToken cancellationToken)
   {
     CheckpointResult result;
@@ -166,9 +178,41 @@ public sealed class CheckpointScheduler(
     if (result.Attempted)
     {
       _lastCheckpointError = result.Error;
+      if (result.Error is not null)
+      {
+        _nextRetryUtc = _clock.GetUtcNow() + TimeSpan.FromSeconds(options.AutoPushRetrySeconds);
+      }
     }
 
     return result;
+  }
+
+  private async Task RunPushRetryAsync(CancellationToken cancellationToken)
+  {
+    await _gate.WaitAsync(cancellationToken);
+    try
+    {
+      string? error = null;
+      try
+      {
+        await using (await vaultLock.AcquireAsync(cancellationToken))
+        {
+          await git.PushAsync(cancellationToken);
+        }
+      }
+      catch (Exception ex) when (ex is not OperationCanceledException)
+      {
+        logger.LogWarning(ex, "The push retry failed. The commits stay local.");
+        error = ex.Message;
+      }
+
+      _lastCheckpointError = error;
+      _nextRetryUtc = _clock.GetUtcNow() + TimeSpan.FromSeconds(options.AutoPushRetrySeconds);
+    }
+    finally
+    {
+      _gate.Release();
+    }
   }
 
   private bool WindowElapsed() =>

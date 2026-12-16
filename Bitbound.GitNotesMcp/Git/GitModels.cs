@@ -1,7 +1,7 @@
 namespace Bitbound.GitNotesMcp.Git;
 
 /// <summary>
-/// Where the working copy stands against the remote branch. Only Diverged needs a manual merge.
+/// Where the working copy stands against the remote branch. Diverged needs a manual merge and DirtyLocal needs the local changes committed or stashed.
 /// </summary>
 public enum VaultSyncState
 {
@@ -12,7 +12,9 @@ public enum VaultSyncState
   FastForwarded,
   BehindRemote,
   Ahead,
-  Diverged
+  Diverged,
+  /// <summary>Uncommitted notes would be overwritten by the fast-forward, so the working copy stays behind.</summary>
+  DirtyLocal
 }
 
 public sealed record RepositoryStatus(

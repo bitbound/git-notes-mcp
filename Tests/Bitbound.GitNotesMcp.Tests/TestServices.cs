@@ -27,7 +27,7 @@ internal static class TestServices
   {
     var resolver = new NotePathResolver(options);
     var zvec = new ZvecSearchBackend(options, resolver, NullLogger<ZvecSearchBackend>.Instance);
-    return new NoteSearchService(store, resolver, zvec, NullLogger<NoteSearchService>.Instance);
+    return new NoteSearchService(store, resolver, zvec, options, NullLogger<NoteSearchService>.Instance);
   }
 
   public static async Task<(GitRepository Git, NoteStore Store)> CreateAsync(

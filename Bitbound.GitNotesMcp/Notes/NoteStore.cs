@@ -172,7 +172,7 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
     }
 
     var from = Math.Clamp((offset ?? 1) - 1, 0, lines.Length);
-    var take = Math.Max(1, limit ?? (lines.Length - from));
+    var take = Math.Max(1, limit ?? Math.Min(options.MaxReadLines, lines.Length - from));
     var to = Math.Min(lines.Length, from + take);
 
     return new NoteContent(
@@ -185,7 +185,15 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
       info.Length);
   }
 
-  public SearchResponse Search(string query, string? folder, bool regex, bool caseSensitive, int contextLines, int limit)
+  public SearchResponse Search(
+    string query,
+    string? folder,
+    bool regex,
+    bool caseSensitive,
+    int contextLines,
+    int limit,
+    int offset = 0,
+    bool includeText = true)
   {
     if (string.IsNullOrWhiteSpace(query))
     {
@@ -195,6 +203,7 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
     var start = folder is null ? resolver.Root : resolver.ResolveDirectory(folder);
     var maxHits = Math.Clamp(limit, 1, 100);
     var context = Math.Clamp(contextLines, 0, 10);
+    var skipped = Math.Max(0, offset);
 
     var regexOptions = RegexOptions.CultureInvariant
       | (caseSensitive ? RegexOptions.None : RegexOptions.IgnoreCase);
@@ -210,6 +219,7 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
     }
 
     var hits = new List<SearchHit>();
+    var matched = 0;
     foreach (var file in EnumerateNoteFiles(start).OrderBy(path => path, StringComparer.Ordinal))
     {
       var info = new FileInfo(file);
@@ -251,28 +261,39 @@ public sealed class NoteStore(NotesOptions options, NotePathResolver resolver)
           continue;
         }
 
-        var before = Enumerable
-          .Range(Math.Max(0, index - context), Math.Min(context, index))
-          .Select(i => new ContextLine(i + 1, lines[i]))
-          .ToArray();
-        var after = Enumerable
-          .Range(index + 1, Math.Min(context, lines.Length - index - 1))
-          .Select(i => new ContextLine(i + 1, lines[i]))
-          .ToArray();
+        matched++;
+        if (matched <= skipped)
+        {
+          continue;
+        }
+
+        // One match past the window proves more exist, so a full window never reads as the whole vault.
+        if (hits.Count >= maxHits)
+        {
+          return new SearchResponse(hits, true);
+        }
+
+        IReadOnlyList<ContextLine> before = includeText
+          ? Enumerable
+            .Range(Math.Max(0, index - context), Math.Min(context, index))
+            .Select(i => new ContextLine(i + 1, lines[i]))
+            .ToArray()
+          : [];
+        IReadOnlyList<ContextLine> after = includeText
+          ? Enumerable
+            .Range(index + 1, Math.Min(context, lines.Length - index - 1))
+            .Select(i => new ContextLine(i + 1, lines[i]))
+            .ToArray()
+          : [];
 
         hits.Add(new SearchHit(
           Relative(file),
           index + 1,
           match.Index + 1,
-          lines[index],
+          includeText ? lines[index] : string.Empty,
           before,
           after,
           hash));
-
-        if (hits.Count >= maxHits)
-        {
-          return new SearchResponse(hits, true);
-        }
       }
     }
 
