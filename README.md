@@ -27,7 +27,7 @@ The server reads these environment variables at startup.
 | `GIT_NOTES_SYNC_MIN_SECONDS` | no | `60` | Minimum seconds between pre-read fetches. `0` fetches before every read. |
 | `GIT_NOTES_GIT_TIMEOUT_SECONDS` | no | `60` | Timeout for local git commands. Network commands use twice this value. |
 | `GIT_NOTES_MAX_FILE_BYTES` | no | `1048576` | Maximum note size for reads and searches. |
-| `GIT_NOTES_MAX_SEARCH_BYTES` | no | `32768` | Ceiling on the note text one search returns. Keyword hits are dropped whole and zvec text is cut at a line boundary. |
+| `GIT_NOTES_MAX_SEARCH_BYTES` | no | `32768` | Ceiling on the note text one search returns. Keyword hits are dropped whole and zvec text is cut at a line boundary, except that the first hit or line is always returned. |
 | `GIT_NOTES_MAX_READ_LINES` | no | `500` | Lines `read_note` returns when the caller passes no limit. |
 | `GIT_NOTES_ZVEC_ENABLED` | no | `auto` | Natural-language search mode: `auto`, `true`, or `false`. |
 | `GIT_NOTES_ZVEC_COMMAND` | no | `zg` | Command or path for the zvec-grep executable. |

@@ -93,6 +93,12 @@ public sealed class VaultSyncServiceTests
 
       Assert.Equal(VaultSyncState.DirtyLocal, await sync.SyncBeforeReadAsync(Ct));
       Assert.Equal(VaultSyncState.DirtyLocal, await sync.SyncBeforeReadAsync(Ct));
+
+      Assert.Equal(0, TempVault.Git(vault.Root, "stash").ExitCode);
+      clock.UtcNow = clock.UtcNow.AddSeconds(vault.Options.SyncMinSeconds + 1);
+
+      Assert.Equal(VaultSyncState.FastForwarded, await sync.SyncBeforeReadAsync(Ct));
+      Assert.Null(await sync.SyncBeforeReadAsync(Ct));
     }
     finally
     {

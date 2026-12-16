@@ -325,7 +325,7 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
         if (!string.IsNullOrWhiteSpace(status.StandardOutput))
         {
           logger.LogWarning(
-            "Uncommitted notes block the fast-forward from {Remote}/{Branch}. Commit or stash them in {Vault} and the next read will catch up.",
+            "Uncommitted notes block the fast-forward from {Remote}/{Branch}. Stash them in {Vault} and the next read will catch up.",
             remote,
             branch,
             options.VaultPath);
@@ -367,8 +367,9 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
 
       commit = await CommitAsync(options.AutoCommitMessage, cancellationToken);
       var pushed = false;
-      if (commit is not null && options.AutoPush)
+      if (options.AutoPush)
       {
+        // A clean tree still needs the push, or the next flush cancels a retry that never ran.
         await PushAsync(cancellationToken);
         pushed = true;
       }

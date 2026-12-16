@@ -42,7 +42,7 @@ public sealed record NotesOptions
 
   public long MaxFileBytes { get; init; } = 1024 * 1024;
 
-  /// <summary>Ceiling on the note text one search returns. Hits are dropped whole and zvec text is cut at a line boundary.</summary>
+  /// <summary>Ceiling on the note text one search returns. Hits are dropped whole and zvec text is cut at a line boundary, except that the first hit or line is always kept.</summary>
   public int MaxSearchBytes { get; init; } = 32 * 1024;
 
   /// <summary>Lines read_note returns when the caller passes no limit.</summary>

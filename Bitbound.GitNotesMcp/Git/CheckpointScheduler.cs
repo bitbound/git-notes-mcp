@@ -84,6 +84,22 @@ public sealed class CheckpointScheduler(
     }
   }
 
+  /// <summary>
+  /// Clears the latched error after a push that ran outside the scheduler succeeded.
+  /// </summary>
+  public async Task RecordPushAsync(CancellationToken cancellationToken)
+  {
+    await _gate.WaitAsync(cancellationToken);
+    try
+    {
+      _lastCheckpointError = null;
+    }
+    finally
+    {
+      _gate.Release();
+    }
+  }
+
   internal async Task TickAsync(CancellationToken cancellationToken)
   {
     var pushRetry = !_pending && PushRetryDue();
@@ -189,7 +205,12 @@ public sealed class CheckpointScheduler(
 
   private async Task RunPushRetryAsync(CancellationToken cancellationToken)
   {
-    await _gate.WaitAsync(cancellationToken);
+    // A retry that cannot take the gate has a mutation ahead of it, and that mutation flushes and pushes anyway.
+    if (!await _gate.WaitAsync(TimeSpan.Zero, cancellationToken))
+    {
+      return;
+    }
+
     try
     {
       string? error = null;

@@ -48,9 +48,9 @@ public sealed class NotesReadTools(NoteStore store, NoteSearchService search, Va
     string query,
     [Description("Optional folder to search under, relative to the vault root.")]
     string? folder = null,
-    [Description("Treat query as a regular expression. Regex searches always use keyword search.")]
+    [Description("Treat query as a regular expression. Regex searches use keyword search, so backend=zvec is refused.")]
     bool regex = false,
-    [Description("Match case exactly. Case-sensitive searches always use keyword search.")]
+    [Description("Match case exactly. Case-sensitive searches use keyword search, so backend=zvec is refused.")]
     bool caseSensitive = false,
     [Description("Lines of context before and after each match, from 0 to 10. Applies to keyword search only.")]
     int contextLines = 1,

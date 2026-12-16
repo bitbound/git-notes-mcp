@@ -128,7 +128,9 @@ public sealed class NoteSearchService(
     foreach (var line in text.Split('\n'))
     {
       var size = Encoding.UTF8.GetByteCount(line) + 1;
-      if (used + size > budget)
+
+      // One oversized line still beats an empty result, so the first line is always kept.
+      if (used + size > budget && builder.Length > 0)
       {
         break;
       }

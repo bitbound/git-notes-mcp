@@ -158,6 +158,21 @@ public sealed class CheckpointSchedulerTests
   }
 
   [Fact]
+  public async Task FlushAsync_WithNothingToCommit_StillPushesUnpushedCommits()
+  {
+    using var vault = new TempVault(autoPush: true, threshold: 0);
+    var (scheduler, _, git, _, _) = await CreateAsync(vault, gitTimeoutSeconds: 1);
+
+    File.WriteAllText(Path.Combine(vault.Root, "a.md"), "a\n");
+    Assert.NotNull(await git.CommitAsync("Add a.", Ct));
+
+    var result = await scheduler.FlushAsync(force: true, Ct);
+
+    Assert.True(result.Pushed);
+    Assert.Contains("Add a.", vault.RunRemote("log", "--oneline", "main").Output);
+  }
+
+  [Fact]
   public async Task FlushAsync_Force_IgnoresThreshold_WhileAutoPathsRespectIt()
   {
     using var vault = new TempVault(autoCommit: true, threshold: 1000);

@@ -28,7 +28,7 @@ internal static class ToolJson
         value,
         syncState.Value,
         checkpointError,
-        "Uncommitted notes in the vault block the fast-forward from its remote. This content is stale. Commit or stash the local changes so reads can catch up."),
+        "Uncommitted notes in the vault block the fast-forward from its remote. This content is stale. Stash the local changes so reads can catch up, or commit them and push to merge."),
       VaultSyncState.FetchFailed => Wrap(
         value,
         syncState.Value,
