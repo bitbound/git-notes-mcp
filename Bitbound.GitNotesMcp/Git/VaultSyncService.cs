@@ -17,10 +17,11 @@ public sealed class VaultSyncService(
 {
   private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
   private readonly SemaphoreSlim _gate = new(1, 1);
+  private VaultSyncState? _degradedState;
   private DateTimeOffset _lastSyncUtc = DateTimeOffset.MinValue;
 
   /// <summary>
-  /// Returns where the working copy ended up, or null when no fetch ran so the caller knows nothing new was learned.
+  /// Returns where the working copy ended up, or the last degraded state when no fetch ran, so a stale copy keeps saying so.
   /// </summary>
   public async Task<VaultSyncState?> SyncBeforeReadAsync(CancellationToken cancellationToken = default)
   {
@@ -31,20 +32,20 @@ public sealed class VaultSyncService(
 
     if (IsThrottled())
     {
-      return null;
+      return _degradedState;
     }
 
     // A read should never queue behind an in-flight fetch. Serve the local copy instead.
     if (!await _gate.WaitAsync(TimeSpan.Zero, cancellationToken))
     {
-      return null;
+      return _degradedState;
     }
 
     try
     {
       if (IsThrottled())
       {
-        return null;
+        return _degradedState;
       }
 
       _lastSyncUtc = _clock.GetUtcNow();
@@ -52,18 +53,22 @@ public sealed class VaultSyncService(
       {
         await using (await vaultLock.AcquireAsync(cancellationToken))
         {
-          return await git.SyncAsync(cancellationToken);
+          var state = await git.SyncAsync(cancellationToken);
+          _degradedState = IsDegraded(state) ? state : null;
+          return state;
         }
       }
       catch (McpException ex)
       {
         logger.LogWarning(ex, "The pre-read sync could not take the vault lock. Serving the local copy.");
+        _degradedState = VaultSyncState.FetchFailed;
         return VaultSyncState.FetchFailed;
       }
     }
     catch (GitCommandException ex)
     {
       logger.LogWarning(ex, "The pre-read sync failed. Serving the local copy.");
+      _degradedState = VaultSyncState.FetchFailed;
       return VaultSyncState.FetchFailed;
     }
     finally
@@ -71,6 +76,9 @@ public sealed class VaultSyncService(
       _gate.Release();
     }
   }
+
+  private static bool IsDegraded(VaultSyncState? state) =>
+    state is VaultSyncState.Diverged or VaultSyncState.DirtyLocal or VaultSyncState.FetchFailed;
 
   private bool IsThrottled() =>
     _clock.GetUtcNow() - _lastSyncUtc < TimeSpan.FromSeconds(options.SyncMinSeconds);

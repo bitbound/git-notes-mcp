@@ -320,6 +320,18 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
       if (!merge.Success)
       {
         await GitAsync(["merge", "--abort"], cancellationToken, throwOnFailure: false);
+
+        var status = await GitAsync(["status", "--porcelain=v1"], cancellationToken, throwOnFailure: false);
+        if (!string.IsNullOrWhiteSpace(status.StandardOutput))
+        {
+          logger.LogWarning(
+            "Uncommitted notes block the fast-forward from {Remote}/{Branch}. Stash them in {Vault} and the next read will catch up.",
+            remote,
+            branch,
+            options.VaultPath);
+          return VaultSyncState.DirtyLocal;
+        }
+
         logger.LogWarning("Could not fast-forward to {Remote}/{Branch}. Continuing with the local copy.", remote, branch);
         return VaultSyncState.Diverged;
       }
@@ -355,8 +367,9 @@ public sealed class GitRepository(NotesOptions options, GitCommandRunner git, IL
 
       commit = await CommitAsync(options.AutoCommitMessage, cancellationToken);
       var pushed = false;
-      if (commit is not null && options.AutoPush)
+      if (options.AutoPush)
       {
+        // A clean tree still needs the push, or the next flush cancels a retry that never ran.
         await PushAsync(cancellationToken);
         pushed = true;
       }

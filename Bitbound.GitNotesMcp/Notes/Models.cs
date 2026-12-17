@@ -40,6 +40,8 @@ public sealed record SearchPayload(
   string Backend,
   SearchResponse? Matches = null,
   string? Text = null,
-  string? FallbackReason = null);
+  string? FallbackReason = null,
+  bool ByteTruncated = false,
+  IReadOnlyList<string>? IgnoredParameters = null);
 
 public sealed record MutationResult<T>(T Value, CheckpointResult Checkpoint);

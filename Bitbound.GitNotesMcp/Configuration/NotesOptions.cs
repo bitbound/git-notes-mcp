@@ -28,6 +28,8 @@ public sealed record NotesOptions
 
   public int AutoFlushSeconds { get; init; } = 30;
 
+  public int AutoPushRetrySeconds { get; init; } = 300;
+
   public bool AllowRemoteMismatch { get; init; }
 
   public bool SyncOnStart { get; init; } = true;
@@ -39,6 +41,12 @@ public sealed record NotesOptions
   public int GitTimeoutSeconds { get; init; } = 60;
 
   public long MaxFileBytes { get; init; } = 1024 * 1024;
+
+  /// <summary>Ceiling on the note text one search returns. Hits are dropped whole and zvec text is cut at a line boundary, except that the first hit or line is always kept.</summary>
+  public int MaxSearchBytes { get; init; } = 32 * 1024;
+
+  /// <summary>Lines read_note returns when the caller passes no limit.</summary>
+  public int MaxReadLines { get; init; } = 500;
 
   public ZvecSearchMode ZvecMode { get; init; } = ZvecSearchMode.Auto;
 
@@ -74,12 +82,15 @@ public sealed record NotesOptions
       AutoCommitThreshold = GetInt(get, "GIT_NOTES_AUTO_COMMIT_THRESHOLD", 100, 0, 100_000),
       AutoPush = autoPush,
       AutoFlushSeconds = GetInt(get, "GIT_NOTES_AUTO_FLUSH_SECONDS", 30, 0, 3600),
+      AutoPushRetrySeconds = GetInt(get, "GIT_NOTES_AUTO_PUSH_RETRY_SECONDS", 300, 30, 3600),
       AllowRemoteMismatch = GetBool(get, "GIT_NOTES_ALLOW_REMOTE_MISMATCH", false),
       SyncOnStart = GetBool(get, "GIT_NOTES_SYNC_ON_START", true),
       SyncBeforeRead = GetBool(get, "GIT_NOTES_SYNC_BEFORE_READ", true),
       SyncMinSeconds = GetInt(get, "GIT_NOTES_SYNC_MIN_SECONDS", 60, 0, 3600),
       GitTimeoutSeconds = GetInt(get, "GIT_NOTES_GIT_TIMEOUT_SECONDS", 60, 5, 600),
       MaxFileBytes = GetLong(get, "GIT_NOTES_MAX_FILE_BYTES", 1024 * 1024, 1024, 64 * 1024 * 1024),
+      MaxSearchBytes = GetInt(get, "GIT_NOTES_MAX_SEARCH_BYTES", 32 * 1024, 4096, 1024 * 1024),
+      MaxReadLines = GetInt(get, "GIT_NOTES_MAX_READ_LINES", 500, 50, 100_000),
       ZvecMode = GetZvecSearchMode(get, "GIT_NOTES_ZVEC_ENABLED", ZvecSearchMode.Auto),
       ZvecCommand = GetString(get, "GIT_NOTES_ZVEC_COMMAND", "zg"),
       LogLevel = GetLogLevel(get, "GIT_NOTES_LOG_LEVEL", LogLevel.Warning)

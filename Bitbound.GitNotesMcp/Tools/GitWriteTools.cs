@@ -96,6 +96,8 @@ public sealed class GitWriteTools(NotesOptions options, GitRepository git, Check
           await scheduler.RecordFlushAsync(cancellationToken);
         }
 
+        await scheduler.RecordPushAsync(cancellationToken);
+
         return ToolJson.Serialize(result);
       }
     }

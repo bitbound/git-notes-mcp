@@ -1,4 +1,6 @@
 using Bitbound.GitNotesMcp.Configuration;
+using Bitbound.GitNotesMcp.Notes;
+using ModelContextProtocol;
 
 namespace Bitbound.GitNotesMcp.Tests;
 
@@ -16,7 +18,7 @@ public sealed class NoteSearchServiceTests
     var options = vault.Options with { ZvecMode = ZvecSearchMode.Disabled };
     var search = TestServices.Search(options, TestServices.Store(options));
 
-    var result = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
+    var result = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Auto, Ct);
 
     Assert.Equal("keyword", result.Backend);
     Assert.NotNull(result.Matches);
@@ -34,10 +36,80 @@ public sealed class NoteSearchServiceTests
     var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = "/nonexistent/zvec-grep" };
     var search = TestServices.Search(options, TestServices.Store(options));
 
-    var result = await search.SearchAsync("al.ha", folder: null, regex: true, caseSensitive: false, contextLines: 0, limit: 10, Ct);
+    var result = await search.SearchAsync("al.ha", folder: null, regex: true, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Auto, Ct);
 
     Assert.Equal("keyword", result.Backend);
     Assert.Null(result.FallbackReason);
+  }
+
+  [Fact]
+  public async Task Keyword_backend_skips_zvec_when_it_is_enabled()
+  {
+    using var vault = new TempVault();
+    var (_, store) = await TestServices.CreateAsync(vault, Ct);
+    store.Create("a.md", "alpha\n", overwrite: false);
+
+    var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = "/nonexistent/zvec-grep" };
+    var search = TestServices.Search(options, TestServices.Store(options));
+
+    var result = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Keyword, Ct);
+
+    Assert.Equal("keyword", result.Backend);
+    Assert.Null(result.FallbackReason);
+    Assert.NotNull(result.Matches);
+    Assert.Single(result.Matches.Matches);
+  }
+
+  [Fact]
+  public async Task Zvec_backend_refuses_a_regex_query()
+  {
+    using var vault = new TempVault();
+    var (_, store) = await TestServices.CreateAsync(vault, Ct);
+    store.Create("a.md", "alpha\n", overwrite: false);
+
+    var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = "/nonexistent/zvec-grep" };
+    var search = TestServices.Search(options, TestServices.Store(options));
+
+    var error = await Assert.ThrowsAsync<McpException>(() =>
+      search.SearchAsync("al.ha", folder: null, regex: true, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Zvec, Ct));
+
+    Assert.Contains("keyword", error.Message);
+  }
+
+  [Fact]
+  public async Task Zvec_backend_fails_loudly_when_zvec_is_disabled()
+  {
+    using var vault = new TempVault();
+    var (_, store) = await TestServices.CreateAsync(vault, Ct);
+    store.Create("a.md", "alpha\n", overwrite: false);
+
+    var options = vault.Options with { ZvecMode = ZvecSearchMode.Disabled };
+    var search = TestServices.Search(options, TestServices.Store(options));
+
+    var error = await Assert.ThrowsAsync<McpException>(() =>
+      search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Zvec, Ct));
+
+    Assert.Contains("unavailable", error.Message);
+  }
+
+  [Fact]
+  public async Task Keyword_search_drops_whole_hits_past_the_byte_budget()
+  {
+    using var vault = new TempVault();
+    var options = vault.Options with { ZvecMode = ZvecSearchMode.Disabled, MaxSearchBytes = 4096 };
+    var store = TestServices.Store(options);
+    var body = string.Join('\n', Enumerable.Range(1, 40).Select(n => $"needle {n} {new string('x', 200)}"));
+    store.Create("wide.md", body + "\n", overwrite: false);
+
+    var search = TestServices.Search(options, store);
+    var result = await search.SearchAsync("needle", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 100, offset: 0, includeText: true, backend: SearchBackend.Auto, Ct);
+
+    Assert.Equal("keyword", result.Backend);
+    Assert.True(result.ByteTruncated);
+    Assert.NotNull(result.Matches);
+    Assert.True(result.Matches.Truncated);
+    Assert.NotEmpty(result.Matches.Matches);
+    Assert.True(result.Matches.Matches.Count < 40);
   }
 
   [Fact]
@@ -50,7 +122,7 @@ public sealed class NoteSearchServiceTests
     var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = "/nonexistent/zvec-grep" };
     var search = TestServices.Search(options, TestServices.Store(options));
 
-    var result = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
+    var result = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Auto, Ct);
 
     Assert.Equal("keyword", result.Backend);
     Assert.NotNull(result.FallbackReason);
@@ -72,8 +144,8 @@ public sealed class NoteSearchServiceTests
       var options = vault.Options with { ZvecMode = ZvecSearchMode.Enabled, ZvecCommand = command };
       var search = TestServices.Search(options, TestServices.Store(options));
 
-      var first = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
-      var second = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, Ct);
+      var first = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Auto, Ct);
+      var second = await search.SearchAsync("alpha", folder: null, regex: false, caseSensitive: false, contextLines: 0, limit: 10, offset: 0, includeText: true, backend: SearchBackend.Auto, Ct);
 
       Assert.Equal("keyword", first.Backend);
       Assert.NotNull(first.FallbackReason);

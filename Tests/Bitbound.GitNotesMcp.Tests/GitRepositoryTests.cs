@@ -98,6 +98,35 @@ public sealed class GitRepositoryTests
   }
 
   [Fact]
+  public async Task Sync_reports_uncommitted_notes_blocking_the_fast_forward()
+  {
+    using var vault = new TempVault();
+    var (git, _) = await TestServices.CreateAsync(vault, Ct);
+
+    File.WriteAllText(Path.Combine(vault.Root, "a.md"), "a\n");
+    Assert.NotNull(await git.CommitAsync("Add a.", Ct));
+    await git.PushAsync(Ct);
+
+    var clone = CloneWithIdentity(vault);
+    try
+    {
+      File.WriteAllText(Path.Combine(clone, "a.md"), "remote\n");
+      Assert.Equal(0, TempVault.Git(clone, "add", "-A").ExitCode);
+      Assert.Equal(0, TempVault.Git(clone, "commit", "-m", "Change a.").ExitCode);
+      Assert.Equal(0, TempVault.Git(clone, "push", "origin", "main").ExitCode);
+
+      File.WriteAllText(Path.Combine(vault.Root, "a.md"), "local uncommitted\n");
+
+      Assert.Equal(VaultSyncState.DirtyLocal, await git.SyncAsync(Ct));
+      Assert.Equal("local uncommitted\n", File.ReadAllText(Path.Combine(vault.Root, "a.md")));
+    }
+    finally
+    {
+      TempVault.DeleteTree(clone);
+    }
+  }
+
+  [Fact]
   public async Task Sync_survives_an_unreachable_remote()
   {
     using var vault = new TempVault();
